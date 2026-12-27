@@ -1,0 +1,8 @@
+{% extends "depo/confirm_delete.html" %}
+{% load i18n %}
+
+{% block title %}{{ view.flow.label }}{% endblock %}
+{% block heading %}{{ view.flow.label }}{% endblock %}
+{% block question %}{% if view.flow == "check_in" %}{% translate "Are you sure you want to exit the check in?" %}{% else %}{% translate "Are you sure you want to exit this control?" %}{% endif %}{% endblock %}
+{% block back_button %}<button type="button" class="btn btn-secondary action-navigate-back">{% translate "Back" %}</button>{% endblock %}
+{% block submit %}<button type="submit" name="remove" class="btn btn-danger">{% translate "Exit" %}</button>{% endblock %}

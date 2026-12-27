@@ -1,0 +1,12 @@
+{% extends "depo/confirm_delete.html" %}
+{% load i18n %}
+
+{% block title %}{% translate "Remove from maintenance" %}{% endblock %}
+{% block heading %}{% translate "Remove from maintenance" %}{% endblock %}
+{% block question %}{% if not equipment.equipment_id %}{% blocktranslate trimmed with title=equipment.subject.name %}
+    Are you sure you want to remove the vehicle {{ title }} from maintenance?
+{% endblocktranslate %}{% else %}{% blocktranslate trimmed with title=equipment.equipment.title %}
+    Are you sure you want to remove the equipment {{ title }} from maintenance?
+{% endblocktranslate %}{% endif %}{% endblock %}
+{% block back %}{% url "depo:schedule" %}{% endblock %}
+{% block submit %}<button type="submit" class="btn btn-danger">{% translate "Remove" %}</button>{% endblock %}

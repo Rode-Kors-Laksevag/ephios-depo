@@ -1,0 +1,26 @@
+{% extends "depo/base.html" %}
+{% load i18n %}
+
+{% block title %}{{ checkout.purpose|default:"-" }}{% endblock %}
+
+{% block nav %}{% include "depo/fragments/nav.html" with active=checkout.completed_at|yesno:"history,overview" %}{% endblock %}
+
+{% block heading %}{{ checkout.purpose|default:"-" }}{% endblock %}
+
+{% block subtitle %}
+    {% with car=checkout.car %}{% if car %}<span class="me-1 badge text-bg-secondary">{{ car }}</span>{% endif %}{% endwith %}
+    {% include "depo/fragments/byline.html" with person=checkout.responsible date=checkout.started_at only %}
+{% endblock %}
+
+
+{% block page %}
+    <div class="row row-cols-1 row-cols-lg-2 g-3 mb-3">
+        {% for piece in pieces %}
+            {% include "depo/fragments/equipment_card.html" with lines=piece.listed|default_if_none:piece.contents.all tone=piece.tone %}
+        {% empty %}
+            <div class="mb-3 w-100"><h5 class="mt-5 text-center">{% translate "No equipment added." %}</h5></div>
+        {% endfor %}
+    </div>
+    {% include "depo/fragments/count.html" with count=pieces|length %}
+    <a class="btn btn-secondary action-navigate-back mb-3 no-print" href="{% if checkout.completed_at %}{% url 'depo:history' %}{% else %}{% url 'depo:overview' %}{% endif %}">{% translate "Back" %}</a>
+{% endblock %}

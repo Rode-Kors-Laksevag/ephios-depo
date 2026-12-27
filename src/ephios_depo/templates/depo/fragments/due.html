@@ -1,0 +1,12 @@
+{% load i18n %}
+{% load depo_extras %}
+{% now "Y-m-d" as today %}
+{% if not piece.enabled or not piece.next_due %}
+    -
+{% elif piece.next_due|date:"Y-m-d" < today %}
+    <span class="badge rounded-pill text-bg-danger">{{ piece.next_due|days_until_due }}</span>
+{% elif piece.next_due|date:"Y-m-d" == today %}
+    <span class="badge rounded-pill text-bg-warning">{% translate "Due today" %}</span>
+{% else %}
+    <span class="badge rounded-pill text-bg-secondary">{{ piece.next_due|days_until_due }}</span>
+{% endif %}

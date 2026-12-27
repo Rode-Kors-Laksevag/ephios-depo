@@ -1,0 +1,8 @@
+{% extends "depo/confirm_delete.html" %}
+{% load i18n %}
+
+{% block title %}{% translate "Delete order" %}{% endblock %}
+{% block heading %}{% translate "Delete order" %}{% endblock %}
+{% block question %}{% blocktranslate with name=view.piece.title %}Are you sure you want to delete the order "{{ name }}"?{% endblocktranslate %}{% endblock %}
+{% block back %}{{ request.path }}{% endblock %}
+{% block submit %}<button type="submit" name="remove" class="btn btn-danger">{% translate "Delete" %}</button>{% endblock %}

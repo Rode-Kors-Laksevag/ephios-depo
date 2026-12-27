@@ -1,0 +1,5 @@
+{% load i18n %}
+<label class="form-label" for="next-{{ piece.pk }}">{% translate "Next maintenance" %}</label>
+<input type="date" class="form-control" form="answers" id="next-{{ piece.pk }}" name="next-{{ piece.pk }}" value="{{ piece.next_date|date:'Y-m-d' }}" min="{{ piece.next_min|date:'Y-m-d' }}">
+<label class="form-label mt-3" for="note-{{ piece.pk }}">{% translate "Comment" %}</label>
+<textarea class="form-control" form="answers" id="note-{{ piece.pk }}" name="note-{{ piece.pk }}" rows="3" maxlength="1000">{{ piece.note }}</textarea>

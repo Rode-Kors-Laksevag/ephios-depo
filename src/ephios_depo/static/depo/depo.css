@@ -1,0 +1,96 @@
+/* Depot state marks, card icon tones, and filter layout for standalone stock ephios. */
+.depo-mark-deviation,
+.depo-mark-order,
+.depo-mark-done {
+    position: relative;
+    align-self: flex-start;
+}
+.depo-mark-deviation::after,
+.depo-mark-order::after,
+.depo-mark-done::after,
+.depo-mark-cart {
+    position: absolute;
+    right: -.5em;
+    bottom: -.25em;
+    font-size: .65em;
+    --cut: var(--bs-list-group-bg, #fff);
+    text-shadow: 1px 1px var(--cut), -1px -1px var(--cut), 1px -1px var(--cut), -1px 1px var(--cut),
+        0 1.5px var(--cut), 0 -1.5px var(--cut), 1.5px 0 var(--cut), -1.5px 0 var(--cut);
+}
+.depo-mark-deviation::after {
+    content: "\f071";
+}
+.depo-mark-order::after,
+.depo-mark-cart::before {
+    content: "\f07a";
+}
+.depo-mark-done::after {
+    content: "\f00c";
+}
+.depo-mark-cart {
+    top: -.3em;
+    bottom: auto;
+}
+.depo-mark-split::before {
+    background: linear-gradient(to bottom left, var(--bs-warning) 60%, var(--depo-split-danger, var(--bs-danger)) 60%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+.card > .list-group + .border-top {
+    border-top: 0 !important;
+}
+
+#filter-form:not(:has(#id_kinds :checked)) #div_id_piece {
+    display: none;
+}
+
+.btn-check:checked + .btn-secondary {
+    --bs-btn-active-bg: var(--bs-primary);
+    --bs-btn-active-border-color: var(--bs-primary);
+    --bs-btn-active-color: var(--bs-white);
+}
+
+.mannequin-danger {
+    background: var(--bs-danger);
+    border-color: var(--bs-danger);
+    color: var(--bs-white);
+}
+
+.mannequin-success,
+.card:has(.depo-ok-check:checked) .mannequin-neutral {
+    background: var(--bs-success);
+    border-color: var(--bs-success);
+    color: var(--bs-white);
+}
+
+.mannequin-warning {
+    background: var(--bs-warning);
+    border-color: var(--bs-warning);
+    color: var(--bs-black);
+}
+
+.mannequin-split {
+    background: linear-gradient(to bottom left, var(--bs-warning) 50%, var(--bs-danger) 50%);
+    border-color: var(--bs-danger);
+    color: var(--bs-black);
+}
+
+.card:has(.depo-ok-check:checked) {
+    border-color: var(--bs-link-color);
+}
+
+.card:has(.depo-pick:checked) .mannequin {
+    background: var(--bs-primary);
+    border-color: var(--bs-primary);
+    color: var(--bs-white);
+}
+
+.card:has(.depo-pick:focus-visible) {
+    outline: 2px solid var(--bs-link-color);
+    outline-offset: 2px;
+}
+
+[data-bs-theme="dark"] .depo-mark-split::before {
+    --depo-split-danger: var(--bs-danger-text-emphasis);
+}

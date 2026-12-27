@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}{{ view.flow.label }}{% endblock %}
+
+{% block content %}
+    {% block nav %}{% if view.flow == "maintenance" %}{% include "depo/fragments/nav.html" with active="schedule" %}{% else %}{% include "depo/fragments/nav.html" with active="overview" %}{% endif %}{% endblock %}
+    {% block actions %}{% endblock %}
+    {% block header %}
+        <div class="card mb-3">
+            <div class="card-body">
+                <h1 class="card-title fw-bold fs-1 text-break">{% block heading %}{{ view.flow.label }}{% endblock %}</h1>
+                <h5 class="card-subtitle mb-2 text-body-secondary fw-bolder lh-base">{% block subtitle %}{% include "depo/fragments/byline.html" with person=request.user %}{% endblock %}</h5>
+                {% block header_extra %}{% endblock %}
+            </div>
+        </div>
+    {% endblock %}
+    {% block page %}{% endblock %}
+{% endblock %}

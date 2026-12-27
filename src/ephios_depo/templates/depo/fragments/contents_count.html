@@ -1,0 +1,2 @@
+{# Escape the tooltip markup for the HTML attribute as well as its text content. #}
+<span tabindex="0" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-html="true" title="{{ tooltip|force_escape }}"><span class="fas fa-{{ icon|default:'list' }}" aria-hidden="true"></span> {% if returned_count is not None %}{{ returned_count }}/{% endif %}{{ count }}</span>

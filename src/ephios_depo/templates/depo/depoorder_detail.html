@@ -1,0 +1,59 @@
+{% extends "depo/base.html" %}
+{% load i18n %}
+
+{% block title %}{{ order.title }}{% endblock %}
+
+{% block nav %}{% include "depo/fragments/nav.html" with active="orders" %}{% endblock %}
+
+{% block actions %}
+    {% if deciding or receiving %}
+        <div class="d-flex flex-wrap pb-3">
+            <input type="checkbox" class="btn-check" id="checkall" autocomplete="off">
+            <label class="btn btn-secondary m-1 ms-0" for="checkall"><span class="fas fa-check-double" aria-hidden="true"></span> {% translate "Select all" %}</label>
+        </div>
+    {% endif %}
+{% endblock %}
+
+{% block heading %}
+    {% if order.record and perms.depo.manage_equipment %}
+        <div class="dropstart float-end">
+            <button class="btn" type="button" id="actionDropdownButton" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false"><i class="fas fa-ellipsis-v"></i></button>
+            <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="actionDropdownButton">
+                <li><a class="dropdown-item" href="{% url 'depo:history_detail' order.record.pk %}"><span class="fas fa-eye"></span> {% blocktranslate with flow=order.record.get_flow_display|lower %}View {{ flow }}{% endblocktranslate %}</a></li>
+            </ul>
+        </div>
+    {% endif %}
+    {{ order.title }}
+{% endblock %}
+
+{% block subtitle %}
+    <span class="me-1 badge text-bg-secondary">{{ order.reference }}</span>
+    {% include "depo/fragments/byline.html" with person=order.user date=order.started_at only %}
+{% endblock %}
+
+{% block page %}
+    <form id="depot-order" method="post">
+        {% csrf_token %}
+        <ul class="list-group mb-3">
+            {% for line in lines %}
+                {% include "depo/fragments/row.html" with pk=line.pk url=request.path check=line.check pickable=line.pickable label=line.title title=line.location|add:" "|add:line.title subtitle=line.reason state="depo/fragments/order_status_icon.html" order=line count_template="depo/fragments/order_date.html" count_date=line.date tooltip=line.tooltip movable=line.movable pill="depo/fragments/order_pill.html" missing=line.missing closed=line.closed date=view.object.started_at timed=True %}
+            {% empty %}
+                <div class="mb-3 w-100"><h5 class="mt-5 text-center">{% translate "No items." %}</h5></div>
+            {% endfor %}
+        </ul>
+        {% if deciding or receiving %}
+            <div class="d-flex flex-wrap justify-content-end gap-1 mb-3">
+                {% if deciding %}
+                    <button type="submit" class="btn btn-secondary text-nowrap" name="approved" value="false"><span class="fas fa-times" aria-hidden="true"></span> {% translate "Reject selected" %}</button>
+                    <button type="submit" class="btn btn-primary text-nowrap" name="approved" value="true"><span class="fas fa-check" aria-hidden="true"></span> {% translate "Approve selected" %}</button>
+                {% else %}
+                    <button type="submit" class="btn btn-primary text-nowrap" name="receive" value="true"><span class="fas fa-check" aria-hidden="true"></span> {% translate "Record delivery" %}</button>
+                {% endif %}
+            </div>
+        {% endif %}
+    </form>
+    <a class="btn btn-secondary action-navigate-back mb-3 no-print" href="{% url 'depo:equipment_order_list' %}">{% translate "Back" %}</a>
+    {% for line in lines %}
+        {% if line.movable %}<form id="expected-{{ line.pk }}" method="post">{% csrf_token %}</form>{% endif %}
+    {% endfor %}
+{% endblock %}

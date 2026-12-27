@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ephios-depo"
+version = "0.1.0"
+description = "Depot inventory control, check-out/check-in, equipment orders, maintenance scheduling, and work orders plugin for ephios"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Laksevåg Røde Kors" },
+]
+requires-python = ">=3.11"
+dependencies = [
+    "ephios>=0.27",
+    "ephios-resourcekits>=0.1.0",
+    "ephios-vehicles>=0.1.0",
+]
+classifiers = [
+    "Environment :: Web Environment",
+    "Framework :: Django",
+    "Framework :: Django :: 5.2",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+
+[project.optional-dependencies]
+deviations = [
+    "ephios-deviations>=0.1.0",
+]
+dev = [
+    "pytest",
+    "pytest-django",
+]
+
+[project.entry-points."ephios.plugins"]
+ephios_depo = "ephios_depo.apps.PluginApp"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ephios_depo"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "ephios.settings"
+pythonpath = ["src"]
+testpaths = ["tests"]

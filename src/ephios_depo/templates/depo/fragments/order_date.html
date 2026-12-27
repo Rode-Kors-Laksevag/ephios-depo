@@ -1,0 +1,13 @@
+{% load i18n %}
+{% if movable %}
+    <div class="dropdown">
+        <button type="button" class="btn btn-link p-0 border-0 text-reset text-decoration-none align-baseline text-nowrap" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"><i class="far fa-calendar" aria-hidden="true"></i> {{ count_date|date:"d/m" }}</button>
+        <div class="dropdown-menu dropdown-menu-end p-3">
+            <label class="form-label" for="id_expected_{{ pk }}">{% translate "Expected delivery" %}</label>
+            <input type="date" class="form-control mb-3" id="id_expected_{{ pk }}" name="expected" value="{{ count_date|date:'Y-m-d' }}" form="expected-{{ pk }}" required>
+            <button type="submit" class="btn btn-primary" name="expected_line" value="{{ pk }}" form="expected-{{ pk }}"><span class="fas fa-check" aria-hidden="true"></span> {% translate "Save" %}</button>
+        </div>
+    </div>
+{% else %}
+    <span tabindex="0" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-html="true" title="{{ tooltip|force_escape }}"><i class="far fa-calendar" aria-hidden="true"></i> {{ count_date|date:"d/m" }}</span>
+{% endif %}

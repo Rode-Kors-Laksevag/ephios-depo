@@ -1,0 +1,44 @@
+{% extends "depo/base.html" %}
+{% load i18n %}
+{% load depo_extras %}
+
+{% block title %}{% translate "Maintenance" %}{% endblock %}
+
+{% block nav %}{% include "depo/fragments/nav.html" with active="schedule" %}{% endblock %}
+
+{% block header %}
+    {% include "depo/fragments/filter_header.html" with title=_("Maintenance") %}
+{% endblock %}
+
+{% block page %}
+    <form id="select" method="post" action="{% url 'depo:maintenance_select' %}">{% csrf_token %}
+        <div class="d-flex flex-wrap pb-3">
+            <button type="submit" class="btn btn-secondary m-1 ms-0"><span class="fas fa-clipboard-check" aria-hidden="true"></span> {% translate "Start maintenance" %}</button>
+            {% if perms.resourcekits.change_equipment %}
+                <a class="btn btn-primary m-1 ms-0" href="{% url 'depo:maintenance_add' %}"><span class="fas fa-plus" aria-hidden="true"></span> {% translate "Add equipment" %}</a>
+            {% endif %}
+        </div>
+        <ul class="list-group mb-3">
+            {% if scheduled %}
+                <li class="list-group-item px-0"><div class="ps-2"><input type="checkbox" id="checkall" aria-label="{% translate "Select all" %}"></div></li>
+            {% endif %}
+            {% translate "Maintenance" as maintenance %}
+            {% for plan in scheduled %}
+                {% with work_order=plan.open_work_orders.0 piece=plan.subject %}
+                    {% if work_order %}
+                        {% url 'depo:work_order' work_order.pk as row_url %}
+                    {% elif not plan.equipment_id %}
+                        {% url 'vehicles:vehicle_detail' piece.pk as row_url %}
+                    {% else %}
+                        {% url 'resourcekits:equipment_detail' piece.pk as row_url %}
+                    {% endif %}
+                    {% firstof piece.title piece.name as piece_label %}
+                    {% include "depo/fragments/row.html" with pk=plan.pk url=row_url check="plan" label=piece_label title=piece subtitle=plan.maintenance_title badge=work_order.reference state="depo/fragments/state_icon.html" base="wrench" deviation=plan.has_deviation order=plan.has_order tip=maintenance tooltip=piece.contents.all|contents_tooltip count=piece.contents.all|length pill="depo/fragments/due.html" date=plan.next_due piece=plan %}
+                {% endwith %}
+            {% empty %}
+                <div class="mb-3"><h5 class="mt-5 text-center">{% if filter_form.is_bound %}{% translate "No matching equipment." %}{% else %}{% translate "No maintenance is scheduled." %}{% endif %}</h5></div>
+            {% endfor %}
+        </ul>
+    </form>
+    {% include "depo/fragments/count.html" with count=scheduled|length %}
+{% endblock %}

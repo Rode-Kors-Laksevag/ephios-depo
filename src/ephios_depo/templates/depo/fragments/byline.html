@@ -1,0 +1,4 @@
+{% if person %}
+    <span class="text-body-secondary me-1 d-inline-block"><i class="fas fa-user"></i> {{ person.get_full_name }}</span>
+{% endif %}
+<span class="text-body-secondary d-inline-block"><i class="far fa-calendar"></i> {% if date %}{{ date|date:"D" }}, {{ date|date:"SHORT_DATE_FORMAT" }}, {{ date|date:"TIME_FORMAT" }}{% else %}{% now "D" %}, {% now "SHORT_DATE_FORMAT" %}, {% now "TIME_FORMAT" %}{% endif %}</span>

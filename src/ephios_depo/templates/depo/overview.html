@@ -1,0 +1,34 @@
+{% extends "depo/base.html" %}
+{% load i18n %}
+{% load depo_extras %}
+
+{% block title %}{% translate "Depo Control" %}{% endblock %}
+
+{% block header %}
+    {% include "depo/fragments/filter_header.html" with title=_("Depo Control") %}
+{% endblock %}
+
+{% block page %}
+    <form id="check-in" method="post" action="{% url 'depo:checkin' %}">{% csrf_token %}
+        <div class="d-flex flex-wrap pb-3">
+            <a class="btn btn-secondary m-1 ms-0" href="{% url 'depo:control_start' %}"><span class="fas fa-clipboard-check" aria-hidden="true"></span> {% translate "Start Depo Control" %}</a>
+            <div class="w-100 d-md-none"></div>
+            <a class="btn btn-secondary m-1 ms-0" href="{% url 'depo:checkout_start' %}"><span class="fas fa-dolly" aria-hidden="true"></span> {% translate "Check out equipment" %}</a>
+            <button type="submit" class="btn btn-secondary m-1 ms-0"><span class="fas fa-check" aria-hidden="true"></span> {% translate "Check in equipment" %}</button>
+        </div>
+        <ul class="list-group mb-3">
+            {% if equipment_in_use %}
+                <li class="list-group-item px-0"><div class="ps-2"><input type="checkbox" id="checkall" aria-label="{% translate "Select all" %}"></div></li>
+            {% endif %}
+            {% for row in equipment_in_use %}
+                {% url 'depo:checkout_detail' row.pk as row_url %}
+                {% include "depo/fragments/row.html" with pk=row.pk url=row_url check="checkout" pickable=row.is_returnable label=row.purpose title=row.purpose|default:"-" subtitle=row.responsible.get_full_name|default:"-" record=row badge=row.car state="depo/fragments/record_status_icon.html" tooltip=row|checkout_tooltip icon="dolly" count=row.total pill="depo/fragments/record_pill.html" date=row.started_at timed=True %}
+            {% empty %}
+                <div class="mb-3">
+                    <h5 class="mt-5 text-center">{% if filter_form.is_bound %}{% translate "No matching check-outs." %}{% else %}{% translate "No equipment is currently in use." %}{% endif %}</h5>
+                </div>
+            {% endfor %}
+        </ul>
+    </form>
+    {% include "depo/fragments/count.html" with count=equipment_in_use|length %}
+{% endblock %}

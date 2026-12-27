@@ -1,0 +1,14 @@
+{% extends "deviations/deviation_form.html" %}
+{% load i18n %}
+
+{% block back_url %}{{ view.success_url }}{% endblock %}
+
+{% block form_end %}
+    {% if object.pk %}
+        <a role="button" class="btn btn-danger" href="?remove=1">{% translate "Discard deviation" %}</a>
+    {% endif %}
+{% endblock %}
+
+{% block after_form %}
+    {% include "depo/fragments/control_exit.html" %}
+{% endblock %}

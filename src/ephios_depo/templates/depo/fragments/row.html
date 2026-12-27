@@ -1,0 +1,43 @@
+{% load i18n %}
+{# state and pill are template names; badge is plain text. #}
+<li class="list-group-item p-0 d-flex flex-row" id="piece-{{ pk }}">
+    {% if check or state %}
+        <div class="m-0 py-2 d-flex flex-column{% if state %} flex-lg-row-reverse{% endif %} justify-content-around flex-grow-0">
+            {% if state %}
+                <div class="ps-lg-2 d-flex flex-column justify-content-center event-list-status-icon">{% include state %}</div>
+            {% endif %}
+            {% if check %}
+                <div class="ps-2{% if state %} d-flex flex-row flex-lg-column justify-content-center{% endif %}">
+                    {% if pickable is not False %}
+                        <input name="{{ check }}" value="{{ pk }}" type="checkbox" class="cb-element" aria-label="{% blocktranslate with location=label %}Select {{ location }}{% endblocktranslate %}">
+                    {% endif %}
+                </div>
+            {% endif %}
+        </div>
+    {% endif %}
+    <div class="w-100 py-2 event-list-item">
+        <div class="grid-wrapper m-0 py-0 ps-2 pe-3">
+            <a class="grid-title event-list-item-link" href="{{ url }}">
+                <h5 class="mb-0 text-break">{{ title }}</h5>
+                <span class="w-100 text-body-secondary text-break">{{ subtitle }}</span>
+            </a>
+            {% if badge %}
+                <a class="grid-badge event-list-item-link" href="{{ url }}">
+                    <span class="me-1 badge text-bg-secondary">{{ badge }}</span>
+                </a>
+            {% else %}
+                <span class="grid-badge"></span>
+            {% endif %}
+            <div class="grid-signup d-flex flex-row justify-content-end w-100">
+                <div class="d-flex flex-column align-items-end justify-content-center">
+                    <div>{% include count_template|default:"depo/fragments/contents_count.html" %}</div>
+                    {% if pill %}<div>{% include pill %}</div>{% endif %}
+                </div>
+            </div>
+            <a class="grid-time event-list-item-link" href="{{ url }}">
+                <div>{% if date %}<span class="text-nowrap">{{ date|date:"D" }}, {{ date|date:"SHORT_DATE_FORMAT" }}</span>{% if timed %}<span class="d-lg-none">,</span> <span class="d-none d-lg-inline"><br></span> {{ date|date:"TIME_FORMAT" }}{% endif %}{% else %}-{% endif %}</div>
+            </a>
+            <div class="grid-action d-none d-lg-flex flex-column justify-content-center"></div>
+        </div>
+    </div>
+</li>

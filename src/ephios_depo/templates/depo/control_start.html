@@ -1,0 +1,35 @@
+{% extends "depo/base.html" %}
+{% load i18n %}
+
+{% block messages %}
+    {% for __, errors in form.errors.items %}
+        {% for error in errors %}
+            <div class="alert alert-danger" role="alert">{{ error }}</div>
+        {% endfor %}
+    {% endfor %}
+{% endblock %}
+
+{% block actions %}
+    <div class="d-flex flex-wrap pb-3">
+        <button type="submit" name="all" value="1" form="control-selection" class="btn btn-secondary m-1 ms-0">{% translate "Select all" %}</button>
+    </div>
+{% endblock %}
+
+{% block page %}
+    <form id="control-selection" method="post" class="mb-3">
+        {% csrf_token %}
+        {% for pk in checkout_ids %}<input type="hidden" name="checkout" value="{{ pk }}">{% endfor %}
+        {% for pk in piece_ids %}<input type="hidden" name="piece" value="{{ pk }}">{% endfor %}
+        {% for pk in plan_ids %}<input type="hidden" name="plan" value="{{ pk }}">{% endfor %}
+        <div class="row row-cols-1 row-cols-lg-2 g-3 mb-3">
+            {% for piece in equipment %}
+                {% include "depo/fragments/equipment_card.html" with pick=piece.pick|default:"pieces" pick_prefix=piece.pick card_suffix=piece.pick picked=piece.picked status_template=piece.status_template %}
+            {% empty %}
+                <div class="mb-3"><h5 class="mt-5 text-center">{% if view.flow == "maintenance" %}{% translate "No maintenance is scheduled." %}{% else %}{% translate "No equipment to control." %}{% endif %}</h5></div>
+            {% endfor %}
+        </div>
+        {% include "depo/fragments/count.html" with count=equipment|length %}
+        <a role="button" class="btn btn-secondary" href="{{ return_url }}">{% translate "Back" %}</a>
+        <button type="submit" name="confirm" value="true" class="btn btn-primary float-end">{% translate "Next" %}</button>
+    </form>
+{% endblock %}

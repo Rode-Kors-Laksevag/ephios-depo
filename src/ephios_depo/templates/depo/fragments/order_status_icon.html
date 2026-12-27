@@ -1,0 +1,1 @@
+<i class="fa ps-2 {% if order.status == "requested" %}fa-hourglass-half text-warning{% elif order.status == "approved" %}fa-check text-success{% elif order.status == "received" %}fa-check-double text-success{% else %}fa-times text-danger{% endif %}" data-bs-toggle="tooltip" data-bs-placement="bottom" title="{{ order.get_status_display }}"></i>

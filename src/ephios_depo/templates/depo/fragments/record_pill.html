@@ -1,0 +1,8 @@
+{% load i18n %}
+{% if record.flow == "check_out" %}
+    <span class="badge text-bg-primary">{{ record.get_flow_display }}</span>
+{% elif record.flow == "check_in" %}
+    <span class="badge text-bg-info">{{ record.get_flow_display }}</span>
+{% else %}
+    <span class="badge bg-light text-dark">{% if record.completed_at %}{% translate "Completed" %}{% else %}{% translate "Started" %}{% endif %}</span>
+{% endif %}

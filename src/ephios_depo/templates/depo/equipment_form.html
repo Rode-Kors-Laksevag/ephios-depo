@@ -1,0 +1,68 @@
+{% extends "depo/base.html" %}
+{% load crispy_forms_filters %}
+{% load ephios_crispy %}
+{% load i18n %}
+{% load static %}
+
+{% block title %}
+    {% if equipment %}
+        {% translate "Edit maintenance" %}
+    {% else %}
+        {% translate "New maintenance" %}
+    {% endif %}
+{% endblock %}
+
+{% block nav %}{% include "depo/fragments/nav.html" with active="schedule" %}{% endblock %}
+
+{% block header %}
+    <div class="page-header">
+        {% if equipment %}
+            <h1>{% translate "Edit maintenance" %}</h1>
+        {% else %}
+            <h1>{% translate "New maintenance" %}</h1>
+        {% endif %}
+    </div>
+{% endblock %}
+
+{% block page %}
+    <form method="post" class="mb-3">
+        {% csrf_token %}
+        {{ form|as_crispy_errors }}
+        <div class="row">
+            {% if equipment %}
+                <div class="mb-3 col-12 col-lg-6">
+                    <label class="form-label" for="schedule-equipment">{% if not equipment.equipment_id %}{% translate "Vehicle" %}{% else %}{% translate "Equipment" %}{% endif %}</label>
+                    <select class="form-select" id="schedule-equipment">
+                        {% for piece in scheduled %}
+                            <option value="{% url 'depo:maintenance_settings' piece.pk %}"{% if piece.pk == equipment.pk %} selected{% endif %}>{{ piece.subject }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            {% elif view.vehicle %}
+                <div class="mb-3 col-12 col-lg-6">
+                    <label class="form-label" for="schedule-vehicle">{% translate "Vehicle" %}</label>
+                    <input class="form-control" id="schedule-vehicle" value="{{ view.vehicle }}" disabled>
+                </div>
+            {% else %}
+                {% crispy_field form.equipment wrapper_class="col-12 col-lg-6" %}
+            {% endif %}
+            {% crispy_field form.maintenance_title wrapper_class="col-12 col-lg-6" %}
+        </div>
+        {% crispy_field form.maintenance_description %}
+        <div class="row">
+            {% crispy_field form.start_date wrapper_class="col-6 col-lg-6" %}
+            {% crispy_field form.end_date wrapper_class="col-6 col-lg-6" %}
+            {{ form.start_time }}
+            {{ form.end_time }}
+        </div>
+        {% crispy_field form.maintenance_repeats %}
+        <a role="button" class="btn btn-secondary" href="{% if view.vehicle %}{{ view.vehicle.get_absolute_url }}{% else %}{% url "depo:schedule" %}{% endif %}">{% translate "Back" %}</a>
+        {% if equipment %}
+            <a role="button" class="btn btn-danger" href="{% url "depo:maintenance_remove" equipment.pk %}"><span
+                class="fas fa-trash-alt"></span> {% translate "Remove from maintenance" %}</a>
+        {% endif %}
+        <input type="submit" class="btn btn-primary float-end" value="{% translate 'Save' %}">
+    </form>
+    {{ form.media }}
+    {% if equipment %}<script src="{% static 'depo/equipment_form.js' %}" defer></script>{% endif %}
+{% endblock %}
