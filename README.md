@@ -35,13 +35,6 @@ Assign permissions via ephios group settings:
 - **Can perform a depo control** (`depo.manage_equipment`) — Access depot overview, controls, check-outs, check-ins, maintenance runs, and history.
 - **Can manage equipment orders** (`depo.approve_equipment_order`, `depo.receive_equipment_order`) — Approve, reject, update expected dates, and record deliveries for equipment orders.
 
-### Settings
-
-All runtime settings are configured directly in the stock ephios Settings UI under **Settings -> Management -> Depo** (backed by `django-dynamic-preferences`) — no `settings.py` edits are required:
-
-- **Depot geozone latitude & longitude** (`depo__geozone_latitude`, `depo__geozone_longitude`, optional): Home base coordinates in decimal degrees used for automatic vehicle geozone and low-fuel monitoring when vehicle telemetry and deviations are enabled. Leave empty to disable.
-- **Depot geozone radius (meters)** (`depo__geozone_radius_meters`, default `300`): Half-width of the home base geozone box in meters.
-
 ## Development & Testing
 
 ```bash

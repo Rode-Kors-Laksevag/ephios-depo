@@ -44,12 +44,14 @@ class VehicleMaintenanceTests(VehicleTestCase):
         self.open = WorkOrder.objects.get(plan=self.plan, record=None)
         self.kind = BookingType.objects.inspection_booking_type()
         now = timezone.now()
-        for title, start in (("Past service", -20), ("Coming service", 10)):
+        for title, start, is_inspection in (("Past service", -20, True), ("Coming service", 10, False)):
             Booking.objects.create(
                 title=title,
                 type=self.kind,
                 vehicle=self.car,
                 booked_by=self.booker,
+                is_vehicle_inspection=is_inspection,
+                blocks_capacity=not is_inspection,
                 starts_at=now + timedelta(days=start),
                 ends_at=now + timedelta(days=start, hours=2),
             )

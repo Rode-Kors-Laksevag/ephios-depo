@@ -1,17 +1,12 @@
-from datetime import UTC, datetime, timedelta
-from math import cos, isfinite, radians
-
-from django.db.models import Max, Min, ProtectedError, Q
+from django.db.models import Min, ProtectedError
 from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 from django.template.loader import render_to_string
 from django.templatetags.static import static
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
-from django.utils.formats import date_format
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
-from dynamic_preferences.registries import global_preferences_registry
 
 from ephios.core.models import Notification
 from ephios.core.signals import (
@@ -21,19 +16,14 @@ from ephios.core.signals import (
     periodic_signal,
     register_group_permission_fields,
     register_notification_types,
-    settings_sections,
 )
-from ephios.core.views.settings import SETTINGS_MANAGEMENT_SECTION_KEY
 from ephios.extra.permissions import PermissionField
 from ephios.modellogging.log import update_log
 from ephios.modellogging.recorders import InstanceActionType
-from ephios_depo.dynamic_preferences_registry import VehicleDeviationType
 from ephios_depo.integrations import (
     get_deviation_model,
     get_vehicle_booking_model,
     get_vehicle_model,
-    get_vehicle_tracker_model,
-    has_vehicles,
     vehicle_content_type,
     vehicles_installed,
 )
@@ -46,7 +36,6 @@ from ephios_depo.models import (
     log_run,
     open_deviations_for,
     plan_vehicle_id,
-    reports_deviations,
 )
 from ephios_depo.notifications import (
     VEHICLE_MAINTENANCE_PERMISSIONS,
@@ -78,33 +67,10 @@ NON_DEPO_NAV_PAGES = {
     "booking_packing",
     "checkout_packing_list",
     "checkout_booking_packing",
-    "settings",
     *EQUIPMENT_URL_NAMES,
     *PACKING_LIST_URL_NAMES,
 }
 DEPOT_VIEW_PERMISSIONS = ("depo.manage_equipment", "depo.view_equipment")
-
-
-def geozone():
-    """The configured home position and radius (default 300 m) each way, or None if unconfigured."""
-    preferences = global_preferences_registry.manager()
-    raw_lat = (preferences.get("depo__geozone_latitude", no_cache=True) or "").strip()
-    raw_lon = (preferences.get("depo__geozone_longitude", no_cache=True) or "").strip()
-    if not raw_lat or not raw_lon:
-        return None
-    try:
-        latitude, longitude = float(raw_lat), float(raw_lon)
-    except ValueError:
-        return None
-    if not (isfinite(latitude) and isfinite(longitude)):
-        return None
-    radius_meters = preferences.get("depo__geozone_radius_meters", no_cache=True) or 300
-    north = radius_meters / 111_111.0
-    east = north / max(cos(radians(latitude)), 1e-6)
-    return Q(
-        latitude__range=(latitude - north, latitude + north),
-        longitude__range=(longitude - east, longitude + east),
-    )
 
 
 @receiver(insert_html, sender=HTML_HEAD, dispatch_uid="ephios_depo.signals.depo_css")
@@ -136,21 +102,6 @@ def add_nav_link(sender, request, **kwargs):
             "active": in_app and match.url_name in PACKING_LIST_URL_NAMES,
         })
     return links
-
-
-@receiver(settings_sections, dispatch_uid="ephios_depo.signals.settings_sections")
-def add_settings_section(sender, request, **kwargs):
-    if not request.user.is_staff:
-        return []
-    match = request.resolver_match
-    return [
-        {
-            "label": _("Depo"),
-            "url": reverse("depo:settings"),
-            "group": SETTINGS_MANAGEMENT_SECTION_KEY,
-            "active": bool(match and match.app_name == "depo" and match.url_name == "settings"),
-        }
-    ]
 
 
 @receiver(
@@ -316,57 +267,6 @@ def protect_deleted_drive(sender, instance, **kwargs):
             "Cannot delete drive with attached DepoRecord(s).",
             protected,
         )
-
-
-def report_vehicle(vehicle, since, title, text, **values):
-    if not reports_deviations():
-        return
-    Deviation = get_deviation_model()
-    if Deviation is None:
-        return
-    from ephios_deviations.notifications import NewDeviationNotification
-
-    title = title.format(vehicle=vehicle.name)
-    if Deviation.objects.for_subject(vehicle).filter(title=title, created__gt=since).exists():
-        return
-    note = _("This deviation was created automatically.")
-    text = f"{text.format(vehicle=vehicle.name, **values)}\n\n{note}"
-    kind = VehicleDeviationType.get_value()
-    deviation = Deviation.report(None, title, text, subject=vehicle, type=kind)
-    NewDeviationNotification.send(deviation)
-
-
-@receiver(periodic_signal, dispatch_uid="ephios_depo.signals.report_vehicles")
-def report_vehicles(sender, **kwargs):
-    if not (has_vehicles() and reports_deviations()):
-        return
-    zone = geozone()
-    if zone is None:
-        return
-    Vehicle = get_vehicle_model()
-    VehicleTracker = get_vehicle_tracker_model()
-    if Vehicle is None or VehicleTracker is None:
-        return
-    for vehicle in Vehicle.objects.exclude(sender=""):
-        limit = vehicle.fuel_limit
-        last = VehicleTracker.objects.filter(imei=vehicle.sender).aggregate(
-            home=Max("recorded_at", filter=zone),
-            out=Max("recorded_at", filter=Q(latitude__isnull=False) & ~zone),
-            full=Max("recorded_at", filter=Q(fuel__gte=limit or 0)),
-        )
-        home, out = last["home"], last["out"]
-        full = last["full"] or datetime.min.replace(tzinfo=UTC)
-        if home and out and out > home and not vehicle.bookings.unfinished().exists():
-            text = _("{vehicle} has left the geozone without a registered driver, {time}.")
-            when = date_format(timezone.localtime(home), "SHORT_DATETIME_FORMAT")
-            report_vehicle(vehicle, home, _("Unregistered driving in {vehicle}"), text, time=when)
-        wait = max(full, out or full)
-        low = None not in (vehicle.fuel, limit) and vehicle.fuel < limit
-        if low and home and home > wait and wait < timezone.now() - timedelta(hours=2):
-            # xgettext:no-python-format
-            text = _("The fuel level on {vehicle} is {fuel} %, the minimum level is {minimum} %.")
-            title = _("Low fuel on {vehicle}")
-            report_vehicle(vehicle, full, title, text, fuel=vehicle.fuel, minimum=limit)
 
 
 @receiver(

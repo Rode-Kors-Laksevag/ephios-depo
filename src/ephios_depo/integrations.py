@@ -49,15 +49,6 @@ def get_vehicle_booking_model():
         return None
 
 
-def get_vehicle_tracker_model():
-    if not vehicles_installed():
-        return None
-    try:
-        return django_apps.get_model("vehicles", "VehicleTracker")
-    except LookupError:
-        return None
-
-
 def get_deviation_model():
     if not deviations_installed():
         return None

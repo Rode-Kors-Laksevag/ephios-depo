@@ -1,12 +1,8 @@
-from datetime import timedelta
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
-from django.core.cache import cache
 from django.template.loader import render_to_string
 from django.urls import reverse
-from django.utils import timezone
-from dynamic_preferences.registries import global_preferences_registry
 
 from ephios.core.models import Notification
 from ephios.core.services.notifications.types import (
@@ -15,13 +11,11 @@ from ephios.core.services.notifications.types import (
 )
 from ephios.core.signals import settings_sections
 from ephios.modellogging.models import LogEntry
-from ephios_depo.models import DepoRecord
+from ephios_depo.dynamic_preferences_registry import VehicleDeviationType
+from ephios_depo.models import DepoRecord, Equipment
 from ephios_depo.notifications import EquipmentShortfallNotification
-from ephios_depo.signals import report_vehicles
 from ephios_deviations.models import Deviation, DeviationType
 from ephios_deviations.notifications import NewDeviationNotification
-from ephios_depo.models import Equipment
-from ephios_vehicles.models import Vehicle, VehicleTracker
 from tests.conftest import LOCAL_PLUGINS, only
 from tests.conftest import CheckoutTestCase, EquipmentOrderTestCase, missing, url_pk
 
@@ -215,12 +209,6 @@ class ShortfallTests(CheckoutTestCase):
         self.assertFalse(Notification.objects.filter(slug__startswith="deviations").exists())
 
     def test_automatic_deviations_follow_renamed_or_deleted_categories(self):
-        preferences = global_preferences_registry.manager()
-        preferences["depo__geozone_latitude"] = "60.387"
-        preferences["depo__geozone_longitude"] = "5.298"
-        self.addCleanup(preferences.__setitem__, "depo__geozone_latitude", "")
-        self.addCleanup(preferences.__setitem__, "depo__geozone_longitude", "")
-        self.addCleanup(cache.clear)
         depot_type = DeviationType.objects.get(title="Equipment and materials")
         vehicle_type = DeviationType.objects.get(title="Vehicle (car, ATV, trailers)")
         DeviationType.objects.filter(pk=depot_type.pk).update(title="Utstyr og materiell")
@@ -229,79 +217,20 @@ class ShortfallTests(CheckoutTestCase):
         Equipment.objects.filter(pk=self.bag.pk).update(amount=0)
         self.by_hand(self.bag)
         self.assertEqual(Deviation.objects.get().type_id, depot_type.pk)
+        self.assertEqual(VehicleDeviationType.get_value().pk, vehicle_type.pk)
 
-        car = Vehicle.objects.create(name="L51", sender="123456789012345", fuel=10, fuel_limit=25)
-        now = timezone.now()
-        for dt, lat, lon in ((4, 60.387, 5.298), (3, 60.5, 5.5), (0, 60.387, 5.298)):
-            VehicleTracker.objects.create(
-                imei=car.sender, recorded_at=now - timedelta(hours=dt), latitude=lat, longitude=lon
-            )
-        report_vehicles(None)
-        first = Deviation.objects.for_subject(car).get()
-        self.assertEqual(first.type_id, vehicle_type.pk)
-
-        # Deleting the vehicle category reports uncategorized instead of misfiling into Equipment.
+        # Deleting the vehicle category resolves to None instead of misfiling into Equipment.
         vehicle_type.delete()
-        VehicleTracker.objects.create(
-            imei=car.sender, recorded_at=now + timedelta(minutes=1), latitude=60.5, longitude=5.5
-        )
-        report_vehicles(None)
-        self.assertIsNone(
-            Deviation.objects.for_subject(car).exclude(pk=first.pk).get().type
-        )
+        self.assertIsNone(VehicleDeviationType.get_value())
 
-    def test_report_vehicles_is_a_noop_when_geozone_is_unconfigured(self):
-        car = Vehicle.objects.create(name="L51", sender="123456789012345", fuel=10, fuel_limit=25)
-        now = timezone.now()
-        VehicleTracker.objects.create(imei=car.sender, recorded_at=now, latitude=60.5, longitude=5.5)
-        report_vehicles(None)
-        self.assertFalse(Deviation.objects.exists())
-
-    def test_depo_settings_view_configures_geozone_preferences_for_staff(self):
+    def test_depo_registers_no_settings_section(self):
         self.user.is_staff = True
         self.user.save(update_fields=["is_staff"])
-        preferences = global_preferences_registry.manager()
-        self.addCleanup(preferences.__setitem__, "depo__geozone_latitude", "")
-        self.addCleanup(preferences.__setitem__, "depo__geozone_longitude", "")
-        self.addCleanup(preferences.__setitem__, "depo__geozone_radius_meters", 300)
-        url = reverse("depo:settings")
-
-        response = self.client.get(url)
+        response = self.client.get(reverse("core:settings_instance"))
         self.assertEqual(response.status_code, 200)
-        self.assertTemplateUsed(response, "depo/settings.html")
         sections = [
             item
             for __, items in settings_sections.send(None, request=response.wsgi_request)
             for item in items
         ]
-        depo_section = next(item for item in sections if item["url"] == url)
-        self.assertNotIn("sort", depo_section)
-        self.assertTrue(depo_section["active"])
-
-        invalid = self.client.post(
-            url,
-            {
-                "depo__geozone_latitude": "999",
-                "depo__geozone_longitude": "5.298",
-                "depo__geozone_radius_meters": "300",
-            },
-        )
-        self.assertEqual(invalid.status_code, 200)
-        self.assertTrue(invalid.context["form"].errors)
-
-        saved = self.client.post(
-            url,
-            {
-                "depo__geozone_latitude": "60.387",
-                "depo__geozone_longitude": "5.298",
-                "depo__geozone_radius_meters": "500",
-            },
-        )
-        self.assertRedirects(saved, url)
-        self.assertEqual(preferences.get("depo__geozone_latitude", no_cache=True), "60.387")
-        self.assertEqual(preferences.get("depo__geozone_longitude", no_cache=True), "5.298")
-        self.assertEqual(preferences.get("depo__geozone_radius_meters", no_cache=True), 500)
-
-        non_staff = self.member("manage_equipment")
-        self.client.force_login(non_staff)
-        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertFalse(any(item["url"].startswith("/depo/") for item in sections))

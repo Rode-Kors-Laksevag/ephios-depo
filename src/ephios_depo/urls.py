@@ -46,7 +46,6 @@ from ephios_depo.views.maintenance import (
 )
 from ephios_depo.views.overview import CheckoutDetailView, OverviewView
 from ephios_depo.views.packing import BookingPackingView, PackingListView, packing_lists
-from ephios_depo.views.settings import DepoSettingsView
 
 
 def control_pages(root, name, run="", wrap=lambda view: view, **flow):
@@ -119,7 +118,6 @@ urlpatterns = [
     ),
     # Depot control, maintenance, orders & history
     path("depo/", LandingView.as_view(), name="landing"),
-    path("depo/settings/", DepoSettingsView.as_view(), name="settings"),
     path("depo/control/", IndexView.as_view(), name="index"),
     path("depo/control/overview/", OverviewView.as_view(), name="overview"),
     path("depo/control/maintenance/", ScheduleView.as_view(), name="schedule"),

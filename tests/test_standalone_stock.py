@@ -67,7 +67,6 @@ class StandaloneStockDepoTests(TestCase):
             for url in (
                 reverse("depo:landing"),
                 reverse("depo:overview"),
-                reverse("depo:settings"),
                 reverse("depo:schedule"),
                 reverse("depo:equipment_order_list"),
                 reverse("depo:history"),
