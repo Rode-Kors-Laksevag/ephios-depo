@@ -294,7 +294,7 @@ class HistoryTests(TestCase):
         self.assertEqual(
             {(str(row), row.get_flow_display()) for row in page.context["records"]},
             {
-                (control.reference, "Depo Control"),
+                (control.reference, "Depot Control"),
                 (check_in.reference, "Check in"),
                 (run.reference, "Maintenance"),
                 ("Kurs", "Check out"),

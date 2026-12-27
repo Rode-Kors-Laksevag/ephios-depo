@@ -8,7 +8,7 @@ class PluginApp(PluginConfig):
     label = "depo"
 
     class EphiosPluginMeta:
-        name = _("Depo Control")
+        name = _("Depot")
         author = "Laksevåg Røde Kors"
         description = _(
             "Equipment inventory, storage locations, packing lists, depot control, "

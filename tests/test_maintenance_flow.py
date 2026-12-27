@@ -286,7 +286,7 @@ class MaintenanceFlowTests(TestCase):
 
     def test_the_maintenance_pages_keep_compatible_routes_but_use_maintenance_labels(self):
         self.assertRegex(
-            self.client.get(reverse("depo:control_start")).content.decode(), r"Depo Control\s*</h1>"
+            self.client.get(reverse("depo:control_start")).content.decode(), r"Depot Control\s*</h1>"
         )
         start = self.client.post(reverse("depo:maintenance_select"), {"piece": self.radio.pk})
         self.select(self.radio)
@@ -302,7 +302,7 @@ class MaintenanceFlowTests(TestCase):
         for page in pages[:2]:
             self.assertRegex(page.content.decode(), r"Maintenance\s*</h1>")
             self.assertContains(page, "<title>Maintenance")
-            self.assertNotRegex(page.content.decode(), r"Depo Control\s*</h1>")
+            self.assertNotRegex(page.content.decode(), r"Depot Control\s*</h1>")
 
     def test_a_control_a_check_in_and_a_maintenance_can_all_be_open_at_once(self):
         self.client.post(
@@ -404,7 +404,7 @@ class ScheduleReachTests(TestCase):
         self.assertNotContains(schedule, reverse("depo:maintenance_add"))
         self.assertNotContains(schedule, "maintenance_remove")
         response = self.client.get(reverse("depo:maintenance_add"), follow=True)
-        self.assertNotContains(response, "already in Depo Control", status_code=403)
+        self.assertNotContains(response, "already in Depot Control", status_code=403)
         added = self.client.post(
             reverse("depo:maintenance_add"), {"equipment": self.free.pk, **MAINTENANCE}
         )

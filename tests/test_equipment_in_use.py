@@ -33,7 +33,7 @@ class EquipmentInUseTests(CheckoutTestCase):
         page = self.client.get(reverse("depo:overview"))
         listed = page.content.decode().split("<main")[1]
         self.assertTrue(
-            listed.index("Depo Control</h1>")
+            listed.index("Depot Control</h1>")
             < listed.index(" Check out equipment</a>")
             < listed.index(" Check in equipment</button>")
             < listed.index(f'id="piece-{running.pk}"')

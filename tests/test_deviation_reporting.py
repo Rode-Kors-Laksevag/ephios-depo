@@ -62,9 +62,9 @@ class RunDeviationTests(EquipmentOrderTestCase):
         self.report(run)
         deviation = run.linked_deviations().get()
         created = history(deviation, "create")
-        self.assertEqual(created.count(f"Depo record: {run.reference}"), 1)
+        self.assertEqual(created.count(f"Depot record: {run.reference}"), 1)
         self.report(run, title="Both straps torn")
-        self.assertNotIn("Depo record", history(deviation, "change"))
+        self.assertNotIn("Depot record", history(deviation, "change"))
 
     def test_the_history_of_a_deleted_deviation_names_its_run_wherever_it_is_deleted(self):
         run = DepoRecord.objects.start_run(self.user, DepoRecord.Flow.CONTROL, [self.equipment])
@@ -74,7 +74,7 @@ class RunDeviationTests(EquipmentOrderTestCase):
             reverse("depo:control_deviation", args=[url_pk(run), self.equipment.pk]),
             {"remove": "1"},
         )
-        self.assertIn(f"Depo record: {run.reference}", history(discarded, "delete"))
+        self.assertIn(f"Depot record: {run.reference}", history(discarded, "delete"))
         self.report(run)
         self.complete(run)
         published = run.linked_deviations().get()
@@ -82,13 +82,13 @@ class RunDeviationTests(EquipmentOrderTestCase):
             reverse("deviations:deviation_bulk_delete"), {"deviation": published.pk, "confirm": "1"}
         )
         self.assertFalse(Deviation.objects.filter(pk=published.pk).exists())
-        self.assertEqual(history(published, "delete").count(f"Depo record: {run.reference}"), 1)
+        self.assertEqual(history(published, "delete").count(f"Depot record: {run.reference}"), 1)
 
     def test_a_deviation_reported_without_a_run_names_none(self):
         deviation = Deviation.report(self.user, "Short", "One short", subject=self.equipment)
         Deviation.objects.get(pk=deviation.pk).delete()
         for action in ("create", "delete"):
-            self.assertNotIn("Depo record", history(deviation, action))
+            self.assertNotIn("Depot record", history(deviation, action))
 
     def test_without_deviations_a_run_offers_none_and_still_completes(self):
         with only(*WITHOUT_DEVIATIONS):

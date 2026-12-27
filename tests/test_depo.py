@@ -56,14 +56,14 @@ class DepoControlTests(TestCase):
                 links = [
                     link for _, links in nav_link.send(None, request=request) for link in links
                 ]
-                self.assertEqual(any(str(link["label"]) == "Depo" for link in links), expected)
+                self.assertEqual(any(str(link["label"]) == "Depot" for link in links), expected)
 
     def test_depo_control_opens_on_its_buttons_and_on_a_running_control(self):
         self.assertEqual(self.client.get("/depo/equipment/inspections/").status_code, 404)
         self.assertRedirects(self.client.get(reverse("depo:index")), reverse("depo:overview"))
         overview = self.client.get(reverse("depo:overview"))
         for label, url in (
-            ("Depo Control", reverse("depo:control_start")),
+            ("Depot Control", reverse("depo:control_start")),
             ("Maintenance", reverse("depo:schedule")),
             ("Order requests", reverse("depo:equipment_order_list")),
             ("Control history", reverse("depo:history")),

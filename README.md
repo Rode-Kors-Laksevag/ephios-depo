@@ -21,7 +21,7 @@ pip install ephios-depo
 python -m ephios migrate
 ```
 
-Then enable **Depo Control** in **Settings -> Management -> General -> Enabled plugins**.
+Then enable **Depot** in **Settings -> Management -> General -> Enabled plugins**.
 
 ## Configuration
 

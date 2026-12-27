@@ -85,7 +85,7 @@ def add_nav_link(sender, request, **kwargs):
     in_app = bool(match and match.app_name == "depo")
     if depot_action_buttons(request.user):
         links.append({
-            "label": _("Depo"),
+            "label": _("Depot"),
             "url": reverse("depo:landing"),
             "active": in_app and match.url_name not in NON_DEPO_NAV_PAGES,
         })
@@ -163,8 +163,8 @@ def group_permission_fields(sender, **kwargs):
         (
             "equipment_manage",
             PermissionField(
-                label=_("Can perform a depo control"),
-                help_text=_("If checked, users in this group can use Depo Control."),
+                label=_("Can perform a depot control"),
+                help_text=_("If checked, users in this group can use Depot Control."),
                 permissions=["depo.manage_equipment"],
             ),
         ),

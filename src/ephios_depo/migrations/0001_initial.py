@@ -40,7 +40,7 @@ class Migration(migrations.Migration):
             name='DepoRecord',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('flow', models.CharField(choices=[('check_in', 'Check in'), ('check_out', 'Check out'), ('control', 'Depo Control'), ('maintenance', 'Maintenance')], default='control', max_length=12, verbose_name='Type')),
+                ('flow', models.CharField(choices=[('check_in', 'Check in'), ('check_out', 'Check out'), ('control', 'Depot Control'), ('maintenance', 'Maintenance')], default='control', max_length=12, verbose_name='Type')),
                 ('drive_id', models.PositiveBigIntegerField(blank=True, null=True, verbose_name='Drive')),
                 ('vehicle_id', models.PositiveBigIntegerField(blank=True, null=True, verbose_name='Vehicle')),
                 ('purpose', models.CharField(blank=True, max_length=100, verbose_name='Purpose')),
@@ -60,10 +60,10 @@ class Migration(migrations.Migration):
                 ('user', models.ForeignKey(blank=True, db_index=False, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='depo_records', to=settings.AUTH_USER_MODEL, verbose_name='Responsible')),
             ],
             options={
-                'verbose_name': 'Depo record',
-                'verbose_name_plural': 'Depo records',
+                'verbose_name': 'Depot record',
+                'verbose_name_plural': 'Depot records',
                 'ordering': ['-started_at', '-pk'],
-                'permissions': [('manage_equipment', 'Can perform a depo control')],
+                'permissions': [('manage_equipment', 'Can perform a depot control')],
             },
         ),
         migrations.CreateModel(
@@ -93,8 +93,8 @@ class Migration(migrations.Migration):
                 ('equipment', models.ForeignKey(db_index=False, on_delete=django.db.models.deletion.CASCADE, related_name='depo_items', to='depo.equipment', verbose_name='Equipment')),
             ],
             options={
-                'verbose_name': 'Depo item',
-                'verbose_name_plural': 'Depo items',
+                'verbose_name': 'Depot item',
+                'verbose_name_plural': 'Depot items',
                 'ordering': ['pk'],
             },
         ),

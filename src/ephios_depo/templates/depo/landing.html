@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% load i18n %}
 
-{% block title %}{% translate "Depo" %}{% endblock %}
+{% block title %}{% translate "Depot" %}{% endblock %}
 
 {% block content %}
-    <h1>{% translate "Depo" %}</h1>
+    <h1>{% translate "Depot" %}</h1>
     <div class="d-flex flex-column flex-lg-row gap-2 mb-4">
         {% for button in action_buttons %}
             <a class="btn {% if button.critical %}btn-danger{% else %}btn-primary{% endif %} btn-lg flex-lg-fill py-3 text-center action-button" href="{{ button.url|default:'#' }}">

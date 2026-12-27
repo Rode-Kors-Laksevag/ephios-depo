@@ -17,7 +17,7 @@ def depot_action_buttons(user):
     buttons = []
     if any(user.has_perm(permission) for permission in DEPO_PERMISSIONS):
         buttons.append({
-            "label": _("Depo control"),
+            "label": _("Depot control"),
             "icon": "fa-warehouse",
             "url": reverse_lazy("depo:index"),
         })

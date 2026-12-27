@@ -604,7 +604,7 @@ def open_deviations_for(user, *, equipment=None, vehicle=None):
 
 def log_run(deviation, record):
     """Name the run in the history entry the deviation's next save or deletion writes."""
-    add_log_recorder(deviation, DerivedFieldsLogRecorder(lambda __: {_("Depo record"): record}))
+    add_log_recorder(deviation, DerivedFieldsLogRecorder(lambda __: {_("Depot record"): record}))
 
 
 def next_maintenance(piece):
@@ -813,7 +813,7 @@ class DepoRecord(models.Model):
     class Flow(models.TextChoices):
         CHECK_IN = "check_in", _("Check in")
         CHECK_OUT = "check_out", _("Check out")
-        CONTROL = "control", _("Depo Control")
+        CONTROL = "control", _("Depot Control")
         MAINTENANCE = "maintenance", _("Maintenance")
 
         @property
@@ -890,11 +890,11 @@ class DepoRecord(models.Model):
 
     class Meta:
         permissions = [
-            ("manage_equipment", _("Can perform a depo control")),
+            ("manage_equipment", _("Can perform a depot control")),
         ]
         ordering = ["-started_at", "-pk"]
-        verbose_name = _("Depo record")
-        verbose_name_plural = _("Depo records")
+        verbose_name = _("Depot record")
+        verbose_name_plural = _("Depot records")
         constraints = [
             models.UniqueConstraint(
                 fields=["user", "flow"],
@@ -1391,8 +1391,8 @@ class DepoItem(models.Model):
 
     class Meta:
         ordering = ["pk"]
-        verbose_name = _("Depo item")
-        verbose_name_plural = _("Depo items")
+        verbose_name = _("Depot item")
+        verbose_name_plural = _("Depot items")
         constraints = [
             models.UniqueConstraint(
                 fields=["record", "equipment"],
