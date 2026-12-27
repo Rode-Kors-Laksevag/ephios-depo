@@ -10,7 +10,7 @@ from guardian.shortcuts import assign_perm
 from ephios.core.models import UserProfile
 from ephios.core.signals import nav_link
 from ephios_depo.models import DepoItem, DepoRecord
-from ephios_resourcekits.models import Equipment, EquipmentContent, EquipmentLocation
+from ephios_depo.models import Equipment, EquipmentContent, EquipmentLocation
 from tests.conftest import only
 from tests.conftest import scheduled, set_schedule, weekly
 
@@ -27,13 +27,13 @@ class DepoControlTests(TestCase):
         )
 
     def test_the_landing_page_offers_the_depot_actions(self):
-        with only("ephios_depo", "ephios_resourcekits"):
+        with only("ephios_depo", "ephios_depo"):
             response = self.client.get("/depo/")
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "depo/landing.html")
         for url in (
-            reverse("resourcekits:equipment_list"),
-            reverse("resourcekits:equipmentlist_list"),
+            reverse("depo:equipment_list"),
+            reverse("depo:equipmentlist_list"),
         ):
             self.assertContains(response, f'href="{url}"')
 
@@ -44,15 +44,13 @@ class DepoControlTests(TestCase):
     def test_navigation_requires_an_available_permitted_action(self):
         member = UserProfile.objects.create(email="member@example.test")
         request = SimpleNamespace(user=member, resolver_match=None)
-        depo, resourcekits = "ephios_depo", "ephios_resourcekits"
         for modules, permitted, expected in (
-            ((depo, resourcekits), False, False),
-            ((depo, resourcekits), True, True),
-            ((depo,), True, False),
-            ((resourcekits,), True, False),
+            (("ephios_depo",), False, False),
+            (("ephios_depo",), True, True),
+            ((), True, False),
         ):
             if permitted:
-                assign_perm("resourcekits.view_equipment_list", member)
+                assign_perm("depo.view_equipment_list", member)
                 request.user = UserProfile.objects.get(pk=member.pk)
             with only(*modules):
                 links = [

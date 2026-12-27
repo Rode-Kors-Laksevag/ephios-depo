@@ -11,7 +11,7 @@ from guardian.shortcuts import assign_perm
 from ephios.core.models import UserProfile
 from ephios_depo.models import DepoItem, DepoRecord
 from ephios_deviations.models import Deviation, DeviationType
-from ephios_resourcekits.models import Equipment, EquipmentContent, EquipmentLocation
+from ephios_depo.models import Equipment, EquipmentContent, EquipmentLocation
 from tests.conftest import MAINTENANCE, scheduled, set_schedule, url_pk, weekly
 
 FLOWS = {
@@ -390,14 +390,14 @@ class ScheduleReachTests(TestCase):
         self.locked_free = Equipment.objects.create(title="Locked free", location=shelf)
         self.user = UserProfile.objects.create(email="scoped@example.test")
         assign_perm("depo.manage_equipment", self.user)
-        assign_perm("resourcekits.view_equipment", self.user)
-        assign_perm("resourcekits.change_equipment", self.user)
+        assign_perm("depo.view_equipment", self.user)
+        assign_perm("depo.change_equipment", self.user)
         self.client.force_login(self.user)
 
     def test_a_person_who_may_change_nothing_is_not_told_everything_is_in_depo_control(self):
         nobody = UserProfile.objects.create(email="reader@example.test")
         assign_perm("depo.manage_equipment", nobody)
-        assign_perm("resourcekits.view_equipment", nobody)
+        assign_perm("depo.view_equipment", nobody)
         self.client.force_login(nobody)
         schedule = self.client.get(reverse("depo:schedule"))
         self.assertContains(schedule, "Theirs")

@@ -8,7 +8,7 @@ from ephios.core.models import Notification, UserProfile
 from ephios_depo.models import DepoRecord, change_schedule
 from ephios_depo.notifications import MaintenanceDueNotification
 from ephios_depo.signals import notify_due_maintenance
-from ephios_resourcekits.models import Equipment, EquipmentLocation
+from ephios_depo.models import Equipment, EquipmentLocation
 from tests.conftest import MAINTENANCE, scheduled, set_schedule
 
 

@@ -11,7 +11,7 @@ from ephios_depo.models import DepoItem, DepoRecord
 from ephios_deviations.forms import DeviationForm
 from ephios_deviations.models import Deviation, DeviationAttachment, DeviationType
 from ephios_deviations.notifications import NewDeviationNotification
-from ephios_resourcekits.models import Equipment
+from ephios_depo.models import Equipment
 from tests.conftest import EquipmentOrderTestCase, missing, url_pk
 
 
@@ -222,7 +222,7 @@ class ControlDeviationTests(EquipmentOrderTestCase):
         member = UserProfile.objects.create(email="checker@example.test", display_name="Checker")
         for permission in (
             "depo.manage_equipment",
-            "resourcekits.view_equipment",
+            "depo.view_equipment",
         ):
             assign_perm(permission, member)
         self.client.force_login(member)
@@ -236,7 +236,7 @@ class ControlDeviationTests(EquipmentOrderTestCase):
 
     def test_whoever_may_check_in_can_remove_their_checkin_draft(self):
         member = UserProfile.objects.create(email="owner@example.test", display_name="Owner")
-        for permission in ("depo.manage_equipment", "resourcekits.view_equipment"):
+        for permission in ("depo.manage_equipment", "depo.view_equipment"):
             assign_perm(permission, member)
         checkout = DepoRecord.objects.create(user=member, flow=DepoRecord.Flow.CHECK_OUT)
         DepoItem.objects.create(record=checkout, equipment=self.equipment)
@@ -427,7 +427,7 @@ class ControlDeviationTests(EquipmentOrderTestCase):
     def test_every_technician_may_report(self):
         member = UserProfile.objects.create(email="checker@example.test", display_name="Checker")
         assign_perm("depo.manage_equipment", member)
-        assign_perm("resourcekits.view_equipment", member)
+        assign_perm("depo.view_equipment", member)
         run = DepoRecord.objects.create(user=member)
         DepoItem.objects.create(record=run, equipment=self.equipment)
         self.client.force_login(member)

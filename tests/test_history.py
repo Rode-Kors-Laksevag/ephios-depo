@@ -15,7 +15,7 @@ from ephios.modellogging.models import LogEntry
 from ephios_depo.dynamic_preferences_registry import DepotDeviationType
 from ephios_depo.models import DepoItem, DepoOrder, DepoRecord
 from ephios_deviations.models import Deviation
-from ephios_resourcekits.models import Equipment, EquipmentContent, EquipmentLocation
+from ephios_depo.models import Equipment, EquipmentContent, EquipmentLocation
 from ephios_vehicles.models import Vehicle
 from tests.conftest import derived
 
@@ -33,7 +33,7 @@ class HistoryTests(TestCase):
             min_amount=3,
         )
         assign_perm("depo.manage_equipment", self.user)
-        assign_perm("resourcekits.view_equipment", self.user)
+        assign_perm("depo.view_equipment", self.user)
         self.client.force_login(self.user)
         self.url = reverse("depo:history")
 
@@ -218,17 +218,17 @@ class HistoryTests(TestCase):
 
     def test_deleted_equipment_snapshot_requires_global_visibility_and_remains_complete(self):
         record = self.record()
-        remove_perm("resourcekits.view_equipment", self.user)
+        remove_perm("depo.view_equipment", self.user)
         self.equipment.delete()
         self.assertFalse(record.equipment.exists())
         self.assertEqual(self.listed(), [])
         self.assertEqual(self.client.get(self.detail(record)).status_code, 404)
 
-        assign_perm("resourcekits.view_equipment", self.user)
+        assign_perm("depo.view_equipment", self.user)
         self.assertEqual(self.listed(), [record.pk])
         self.assertContains(self.client.get(self.detail(record)), "Recorded equipment")
 
-        remove_perm("resourcekits.view_equipment", self.user)
+        remove_perm("depo.view_equipment", self.user)
         self.assertEqual(self.listed(), [])
         self.assertEqual(self.client.get(self.detail(record)).status_code, 404)
 

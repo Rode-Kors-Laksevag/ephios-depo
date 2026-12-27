@@ -12,23 +12,30 @@ from django.views.generic import TemplateView
 
 from ephios.core.plugins import is_receiver_path_enabled
 from ephios.extra.mixins import CustomPermissionRequiredMixin
-from ephios_depo.models import CHECKOUT_SESSION_KEY, DepoRecord
-from ephios_resourcekits.models import (
+from ephios_depo.integrations import (
+    get_vehicle_booking_model,
+    get_vehicle_model,
+    has_vehicles,
+)
+from ephios_depo.models import (
+    CHECKOUT_SESSION_KEY,
+    DepoRecord,
     Equipment,
     EquipmentList,
     EquipmentListItem,
 )
-from ephios_resourcekits.views.equipmentlist import (
+from ephios_depo.views.equipmentlist import (
     EquipmentListListView,
     packing_sections,
     posted_ids,
 )
-from ephios_vehicles.models import Vehicle, VehicleBooking
 
 
 def packing_target(request, checkout):
     """The drive being packed, or the check out waiting in the session."""
     if not checkout:
+        if not has_vehicles() or (VehicleBooking := get_vehicle_booking_model()) is None:
+            return None
         return VehicleBooking.objects.drive_of(request.user, lock=request.method == "POST")
     pending = request.session.get(CHECKOUT_SESSION_KEY)
     if pending is None:
@@ -67,6 +74,21 @@ class PackingListView(CustomPermissionRequiredMixin, EquipmentListListView):
             return redirect("depo:checkout_booking_packing")
         target.set_plans(plans)
         return redirect("depo:booking_packing")
+
+
+_PACKING_LIST = PackingListView.as_view()
+_EQUIPMENT_LIST = EquipmentListListView.as_view()
+
+
+def packing_lists(request, *args, **kwargs):
+    """Packing list page: lets depot managers pick lists for an active drive, else lists them."""
+    if (
+        is_receiver_path_enabled("ephios_depo")
+        and request.user.is_authenticated
+        and request.user.has_perm("depo.manage_equipment")
+    ):
+        return _PACKING_LIST(request, *args, **kwargs)
+    return _EQUIPMENT_LIST(request, *args, **kwargs)
 
 
 @method_decorator(transaction.atomic, name="dispatch")
@@ -116,8 +138,9 @@ class BookingPackingView(CustomPermissionRequiredMixin, TemplateView):
                 item.empty = not item.picked and not piece.fixed_amount and piece.amount <= 0
         kwargs.update({
             "plans": plans,
+            "show_packing_plans_header": True,
             "back_url": reverse(
-                "depo:checkout_packing_list" if self.checkout else "resourcekits:equipmentlist_list"
+                "depo:checkout_packing_list" if self.checkout else "depo:equipmentlist_list"
             ),
         })
         return super().get_context_data(**kwargs)
@@ -134,7 +157,7 @@ class BookingPackingView(CustomPermissionRequiredMixin, TemplateView):
         if self.checkout:
             return self.take_out_by_hand(target, plans, list(packed))
         DepoRecord.objects.set_packed(target, packed)
-        if is_receiver_path_enabled("ephios_vehicles"):
+        if has_vehicles() and (Vehicle := get_vehicle_model()) is not None:
             if (
                 target.vehicle_id
                 and target.vehicle.type == Vehicle.BOAT
@@ -142,7 +165,7 @@ class BookingPackingView(CustomPermissionRequiredMixin, TemplateView):
             ):
                 return redirect("vehicles:boat", target.vehicle_id)
             return redirect("vehicles:vehicle_list")
-        return redirect("resourcekits:equipmentlist_list")
+        return redirect("depo:equipmentlist_list")
 
     def take_out_by_hand(self, pending, plans, equipment_ids):
         request = self.request
@@ -153,7 +176,7 @@ class BookingPackingView(CustomPermissionRequiredMixin, TemplateView):
         get_user_model().objects.select_for_update().get(pk=user.pk)
         started = parse_datetime(pending["started"])
         if not DepoRecord.objects.filter(
-            flow=DepoRecord.Flow.CHECK_OUT, user=user, started_at__gte=started, drive=None
+            flow=DepoRecord.Flow.CHECK_OUT, user=user, started_at__gte=started, drive_id=None
         ).exists():
             try:
                 self.take(pending, plans, equipment_ids)

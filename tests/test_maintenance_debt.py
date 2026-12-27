@@ -9,7 +9,7 @@ from ephios_depo.dynamic_preferences_registry import DepotDeviationType
 from ephios_depo.models import DepoRecord
 from ephios_depo.notifications import MaintenanceDueNotification
 from ephios_deviations.models import Deviation
-from ephios_resourcekits.models import Equipment, EquipmentLocation
+from ephios_depo.models import Equipment, EquipmentLocation
 from tests.conftest import scheduled, set_schedule, url_pk, weekly
 
 
@@ -123,7 +123,7 @@ class MaintenanceDebtTests(TestCase):
         }
 
     def test_equipment_create_omits_the_old_date_field_and_ignores_a_stale_post(self):
-        url = reverse("resourcekits:equipment_add")
+        url = reverse("depo:equipment_add")
         self.assertNotContains(self.client.get(url), 'name="next_due"')
         self.assertEqual(self.client.post(url, self.equipment_data("New radio")).status_code, 302)
         added = scheduled(Equipment.objects.get(title="New radio"))
@@ -131,7 +131,7 @@ class MaintenanceDebtTests(TestCase):
         self.assertFalse(added.enabled)
 
     def test_equipment_edit_omits_the_old_date_field_and_preserves_the_plan(self):
-        url = reverse("resourcekits:equipment_edit", args=[self.piece.pk])
+        url = reverse("depo:equipment_edit", args=[self.piece.pk])
         self.assertNotContains(self.client.get(url), 'name="next_due"')
         self.assertEqual(self.client.post(url, self.equipment_data("Radio")).status_code, 302)
         self.piece.refresh_from_db()

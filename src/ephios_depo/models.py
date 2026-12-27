@@ -1,16 +1,20 @@
+import re
 from collections import Counter
 from datetime import date, datetime, time, timedelta
 
 from django.conf import settings
+from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models, transaction
 from django.forms import CharField, IntegerField
 from django.utils import timezone
 from django.utils.dateparse import parse_date
+from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
+from recurrence.fields import RecurrenceField
 
-from ephios.core.plugins import is_receiver_path_enabled
 from ephios.modellogging.log import (
     ModelFieldsLogConfig,
     add_log_recorder,
@@ -19,24 +23,18 @@ from ephios.modellogging.log import (
     update_log,
 )
 from ephios.modellogging.recorders import DerivedFieldsLogRecorder, InstanceActionType
-from ephios_depo.integrations import (
-    deviations_installed,
-    get_deviation_model,
-)
+from ephios_depo import repeats
 from ephios_depo.dynamic_preferences_registry import DepotDeviationType
-from ephios_depo.notifications import EquipmentShortfallNotification
-from ephios_resourcekits import repeats
-from ephios_resourcekits.models import (
-    Equipment,
-    EquipmentList,
-    EquipmentListItem,
-    EquipmentLog,
-    MaintenancePlan,
-    by_shelf,
-    shelf_order,
-    use_current_names,
+from ephios_depo.integrations import (
+    documents_installed,
+    get_deviation_model,
+    get_vehicle_booking_model,
+    get_vehicle_model,
+    has_deviations,
+    vehicle_content_type,
+    vehicle_content_type_id,
 )
-from ephios_vehicles.models import Vehicle, VehicleBooking
+from ephios_depo.notifications import EquipmentShortfallNotification
 
 # Session key for the checkout purpose while equipment is selected.
 CHECKOUT_SESSION_KEY = "depo_checkout"
@@ -44,21 +42,47 @@ CHECKOUT_SESSION_KEY = "depo_checkout"
 # Locks are taken in the order user, vehicle, drive, record, equipment (lowest id first).
 
 
+def _document_link_log_recorders(equipment):
+    if not documents_installed() or not hasattr(Equipment, "document_links"):
+        return []
+    try:
+        from ephios_documents.models import DocumentLinkLogRecorder
+    except ImportError:
+        return []
+    return [DocumentLinkLogRecorder(Equipment.document_links.field)]
+
+
+def natural_key(name):
+    """Order shelf places the way they are read: "A-2" comes before "A-10"."""
+    return [
+        (1, int(part), "") if part.isdigit() else (0, 0, part)
+        for part in re.split(r"(\d+)", str(name or ""))
+        if part
+    ]
+
+
+def shelf_order(piece):
+    if piece.is_location:
+        return natural_key(piece.name), piece.pk or 0, ""
+    return natural_key(piece.location.name if piece.location_id else ""), piece.location_id or 0, piece.title
+
+
+def by_shelf(equipment):
+    return sorted(equipment, key=shelf_order)
+
+
 def reports_deviations():
     """Whether runs and check outs report deviations: only while ephios_deviations is installed and on."""
-    return deviations_installed() and is_receiver_path_enabled("ephios_deviations")
-
-
-def vehicle_content_type():
-    """ContentType for ephios_vehicles.Vehicle (cached by Django's ContentTypeManager)."""
-    return ContentType.objects.get_for_model(Vehicle)
+    return has_deviations()
 
 
 def plan_vehicle_id(plan):
     """The vehicle pk if ``plan`` targets a Vehicle via GenericForeignKey, else None."""
+    vct_id = vehicle_content_type_id()
     if (
-        plan.target_object_id is not None
-        and plan.target_content_type_id == vehicle_content_type().pk
+        vct_id is not None
+        and plan.target_object_id is not None
+        and plan.target_content_type_id == vct_id
     ):
         return plan.target_object_id
     return None
@@ -66,13 +90,489 @@ def plan_vehicle_id(plan):
 
 def vehicle_plans_q(vehicles=None):
     """Q matching MaintenancePlans whose generic target is a Vehicle (or one of ``vehicles``)."""
-    base = models.Q(target_content_type=vehicle_content_type())
+    vct = vehicle_content_type()
+    if vct is None:
+        return models.Q(pk__in=[])
+    base = models.Q(target_content_type=vct)
     if vehicles is None:
         return base & models.Q(target_object_id__isnull=False)
     if isinstance(vehicles, models.QuerySet):
         return base & models.Q(target_object_id__in=vehicles.values("pk"))
-    ids = [vehicle.pk if isinstance(vehicle, Vehicle) else vehicle for vehicle in vehicles]
+    Vehicle = get_vehicle_model()
+    ids = [v.pk if (Vehicle is not None and isinstance(v, Vehicle)) else v for v in vehicles]
+    if not ids:
+        return models.Q(pk__in=[])
     return base & models.Q(target_object_id__in=ids)
+
+
+def hydrate_vehicle_refs(records):
+    """Bulk-load optional drive and vehicle objects for an iterable of DepoRecord instances."""
+    records = list(records)
+    if not records:
+        return records
+    Vehicle = get_vehicle_model()
+    VehicleBooking = get_vehicle_booking_model()
+    drive_ids = {r.drive_id for r in records if r.drive_id}
+    vehicle_ids = {r.vehicle_id for r in records if r.vehicle_id}
+    drives = (
+        VehicleBooking.objects.select_related("vehicle", "current_driver").in_bulk(drive_ids)
+        if drive_ids and VehicleBooking is not None
+        else {}
+    )
+    vehicles = Vehicle.objects.in_bulk(vehicle_ids) if vehicle_ids and Vehicle is not None else {}
+    for r in records:
+        r._drive_cache = drives.get(r.drive_id) if r.drive_id else None
+        r._vehicle_cache = vehicles.get(r.vehicle_id) if r.vehicle_id else None
+    return records
+
+
+def hydrate_workorder_vehicles(orders):
+    """Bulk-load optional vehicle objects for an iterable of WorkOrder instances."""
+    orders = list(orders)
+    if not orders:
+        return orders
+    Vehicle = get_vehicle_model()
+    vehicle_ids = {o.vehicle_id for o in orders if o.vehicle_id}
+    vehicles = Vehicle.objects.in_bulk(vehicle_ids) if vehicle_ids and Vehicle is not None else {}
+    for o in orders:
+        o._vehicle_cache = vehicles.get(o.vehicle_id) if o.vehicle_id else None
+    return orders
+
+
+# ---------------------------------------------------------------------------
+# Equipment inventory, storage locations, contents, and packing lists
+# ---------------------------------------------------------------------------
+
+
+class EquipmentLocationQuerySet(models.QuerySet):
+    def viewable_by(self, user):
+        return self if user.has_perm("depo.view_equipment_location") else self.none()
+
+
+class EquipmentQuerySet(models.QuerySet):
+    def viewable_by(self, user):
+        return self if user.has_perm("depo.view_equipment") else self.none()
+
+    def changeable_by(self, user):
+        return self if user.has_perm("depo.change_equipment") else self.none()
+
+    def with_related(self):
+        return self.select_related("location").prefetch_related("contents")
+
+
+class EquipmentManager(models.Manager.from_queryset(EquipmentQuerySet)):
+    def get_queryset(self):
+        return super().get_queryset().filter(is_location=self.model.IS_LOCATION)
+
+
+class Equipment(models.Model):
+    """A piece of equipment, or with is_location set a shelf place, which EquipmentLocation shows."""
+
+    IS_LOCATION = False
+
+    title = models.CharField(max_length=100, verbose_name=_("Title"))
+    location = models.ForeignKey(
+        "EquipmentLocation",
+        on_delete=models.PROTECT,
+        null=True,
+        db_index=False,
+        verbose_name=_("Location"),
+    )
+    is_location = models.BooleanField(default=False, editable=False)
+    name = models.CharField(max_length=50, verbose_name=_("Name"))
+    icon = models.CharField(
+        max_length=50, default="box", verbose_name=_("Icon"), help_text="FontAwesome icon name"
+    )
+    # Stock may go below zero: a checkout that finds too little is recorded, not refused.
+    amount = models.IntegerField(default=1, verbose_name=_("Amount"))
+    fixed_amount = models.BooleanField(default=False, verbose_name=_("Disable inventory tracking"))
+    min_amount = models.PositiveIntegerField(
+        null=True, blank=True, verbose_name=_("Minimum amount")
+    )
+    if documents_installed():
+        document_links = GenericRelation("documents.DocumentLink", related_query_name="equipment")
+
+    objects = EquipmentManager()
+
+    def __str__(self):
+        return f"{self.location} {self.title}" if self.location_id else str(self.title)
+
+    class Meta:
+        verbose_name = _("Equipment")
+        verbose_name_plural = _("Equipment")
+        indexes = [models.Index(fields=["location"], name="equipment_location_idx")]
+
+    def save(self, *args, **kwargs):
+        self.is_location = self.IS_LOCATION
+        return super().save(*args, **kwargs)
+
+    def may_change(self, user):
+        return user.has_perm("depo.change_equipment")
+
+    @property
+    def owned_amount(self):
+        """What the depot has: the shelf and the pieces a checkout has out."""
+        if self.fixed_amount:
+            return float("inf")
+        return self.amount + DepoItem.objects.out().filter(equipment=self).count()
+
+    @transaction.atomic
+    def add_amount(
+        self,
+        user,
+        delta,
+        notes,
+        *,
+        allow_reserved_shortfall=False,
+        authorised=False,
+    ):
+        """Move the amount by delta, reading it under the lock so two movers cannot race."""
+        equipment = Equipment.objects.select_for_update().get(pk=self.pk)
+        amount = equipment.amount if equipment.fixed_amount else equipment.amount + delta
+        if not authorised and not user.has_perm("depo.change_equipment"):
+            raise PermissionDenied
+        owned = equipment.owned_amount - equipment.amount + amount
+        shortfall = max(0, -owned)
+        if shortfall and amount < equipment.amount and not allow_reserved_shortfall:
+            raise ValidationError(
+                gettext("This amount would leave too little equipment for existing bookings.")
+            )
+        delta = amount - equipment.amount
+        if not delta:
+            return None, shortfall
+        equipment.amount = amount
+        equipment.save(update_fields=["amount"])
+        entry = EquipmentLog.objects.create(
+            equipment=equipment,
+            actor=user,
+            quantity_delta=delta,
+            quantity_after=amount,
+            notes=notes,
+        )
+        return entry, shortfall
+
+
+EquipmentLocationManager = EquipmentManager.from_queryset(EquipmentLocationQuerySet)
+
+
+class EquipmentLocation(Equipment):
+    IS_LOCATION = True
+
+    objects = EquipmentLocationManager()
+
+    def __str__(self):
+        return self.name
+
+    class Meta:
+        proxy = True
+        permissions = [
+            ("view_equipment_location", _("Can view equipment locations")),
+            ("add_equipment_location", _("Can add equipment locations")),
+            ("change_equipment_location", _("Can change equipment locations")),
+            ("delete_equipment_location", _("Can delete equipment locations")),
+        ]
+        verbose_name = _("Location")
+        verbose_name_plural = _("Locations")
+
+
+register_model_for_logging(EquipmentLocation, ModelFieldsLogConfig())
+
+register_model_for_logging(
+    Equipment,
+    ModelFieldsLogConfig(
+        unlogged_fields=["id", "amount"],
+        initial_recorders_func=_document_link_log_recorders,
+    ),
+)
+
+
+class MaintenancePlan(models.Model):
+    """A maintenance schedule for a piece of equipment or an optional generic target model."""
+
+    equipment = models.ForeignKey(
+        Equipment,
+        on_delete=models.CASCADE,
+        related_name="maintenance_plans",
+        null=True,
+        blank=True,
+        db_index=False,
+    )
+    target_content_type = models.ForeignKey(
+        ContentType,
+        on_delete=models.CASCADE,
+        related_name="+",
+        null=True,
+        blank=True,
+        db_index=False,
+    )
+    target_object_id = models.PositiveIntegerField(null=True, blank=True)
+    target = GenericForeignKey("target_content_type", "target_object_id")
+    next_due = models.DateField(null=True, blank=True, verbose_name=_("Next maintenance"))
+    enabled = models.BooleanField(default=False, verbose_name=_("Scheduled maintenance"))
+    maintenance_title = models.CharField(max_length=200, blank=True, verbose_name=_("Title"))
+    maintenance_starts_at = models.DateTimeField(null=True, blank=True, verbose_name=_("Start"))
+    maintenance_ends_at = models.DateTimeField(null=True, blank=True, verbose_name=_("End"))
+    maintenance_repeats = RecurrenceField(blank=True, verbose_name=_("Repeats"))
+    maintenance_description = models.TextField(blank=True, verbose_name=_("Description"))
+
+    class Meta:
+        verbose_name = _("Maintenance")
+        indexes = [
+            models.Index(fields=["equipment"], name="maintenanceplan_equipment_idx"),
+            models.Index(
+                fields=["target_content_type", "target_object_id"],
+                name="maintenanceplan_target_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    equipment__isnull=False,
+                    target_content_type__isnull=True,
+                    target_object_id__isnull=True,
+                )
+                | models.Q(
+                    equipment__isnull=True,
+                    target_content_type__isnull=False,
+                    target_object_id__isnull=False,
+                ),
+                name="maintenanceplan_one_subject",
+            )
+        ]
+
+    def __str__(self):
+        return self.maintenance_title or str(self.subject)
+
+    @property
+    def is_vehicle(self):
+        return self.equipment_id is None and plan_vehicle_id(self) is not None
+
+    @property
+    def subject(self):
+        return self.equipment if self.equipment_id is not None else self.target
+
+    @property
+    def subject_id(self):
+        return self.equipment_id if self.equipment_id is not None else self.target_object_id
+
+
+def plan_subject(plan):
+    if plan.equipment_id is not None:
+        return Equipment, plan.equipment_id
+    if plan.target_content_type_id is not None:
+        model = plan.target_content_type.model_class()
+        if model is not None:
+            return model, plan.target_object_id
+    return MaintenancePlan, plan.pk
+
+
+register_model_for_logging(
+    MaintenancePlan,
+    ModelFieldsLogConfig(
+        unlogged_fields=[
+            "id",
+            "equipment",
+            "target_content_type",
+            "target_object_id",
+            "target",
+            "maintenance_repeats",
+        ],
+        initial_recorders_func=lambda plan: [
+            repeats.RepeatsLogRecorder(MaintenancePlan._meta.get_field("maintenance_repeats"))
+        ],
+        attach_to_func=plan_subject,
+    ),
+)
+
+
+@dont_log
+class EquipmentLog(models.Model):
+    equipment = models.ForeignKey(
+        Equipment, on_delete=models.PROTECT, related_name="history", db_index=False
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        db_index=False,
+    )
+    quantity_delta = models.IntegerField(default=0)
+    quantity_after = models.IntegerField(null=True, blank=True)
+    notes = models.TextField()
+    recorded_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-recorded_at", "-pk"]
+        indexes = [
+            models.Index(fields=["equipment", "recorded_at"], name="equipment_log_equipment_time"),
+            models.Index(fields=["equipment"], name="equipment_log_equipment_idx"),
+            models.Index(fields=["actor"], name="equipment_log_actor_idx"),
+        ]
+
+
+class EquipmentListQuerySet(models.QuerySet):
+    def viewable_by(self, user):
+        return self if user.has_perm("depo.view_equipment_list") else self.none()
+
+
+class EquipmentListManager(models.Manager.from_queryset(EquipmentListQuerySet)):
+    def get_queryset(self):
+        return super().get_queryset().filter(kind=self.model.KIND)
+
+
+class EquipmentList(models.Model):
+    """A packing list, an item on one, or a content line of a piece of equipment."""
+
+    PACKING, ITEM, CONTENT = "packing", "item", "content"
+    KIND = PACKING
+    SECTIONS = (
+        (True, _("Required equipment")),
+        (False, _("Consider bringing")),
+    )
+
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True, default="", verbose_name=_("Description"))
+    kind = models.CharField(
+        max_length=12,
+        choices=[(PACKING, "Packing list"), (ITEM, "Packing list item"), (CONTENT, "Content")],
+    )
+    equipment_list = models.ForeignKey(
+        "self",
+        on_delete=models.CASCADE,
+        related_name="items",
+        null=True,
+        db_index=False,
+    )
+    equipment = models.ForeignKey(
+        Equipment,
+        on_delete=models.PROTECT,
+        related_name="list_items",
+        null=True,
+        db_index=False,
+    )
+    checked = models.BooleanField(default=False)
+    contents = models.JSONField(default=list, blank=True)
+    required = models.BooleanField(default=True)
+    piece = models.ForeignKey(
+        Equipment,
+        on_delete=models.CASCADE,
+        related_name="contents",
+        null=True,
+        db_index=False,
+    )
+    item = models.CharField(max_length=100, verbose_name=_("Item"))
+    amount = models.PositiveIntegerField(
+        default=1,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        verbose_name=_("Amount"),
+    )
+    expiry_date = models.DateField(null=True, blank=True, verbose_name=_("Expiry date"))
+
+    objects = EquipmentListManager()
+    rows = models.Manager()
+
+    class Meta:
+        verbose_name = _("Packing list")
+        verbose_name_plural = _("Packing lists")
+        permissions = [
+            ("view_equipment_list", _("Can view packing plans")),
+            ("add_equipment_list", _("Can add packing plans")),
+            ("change_equipment_list", _("Can change packing plans")),
+            ("delete_equipment_list", _("Can delete packing plans")),
+        ]
+        default_manager_name = "rows"
+        ordering = ["name", "pk"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(kind__in=["packing", "item", "content"]),
+                name="equipment_list_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount__gte=1), name="equipment_content_positive_amount"
+            ),
+            models.UniqueConstraint(
+                fields=["equipment_list", "equipment"], name="unique_equipment_list_equipment"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["equipment_list"], name="list_item_equipment_list_idx"),
+            models.Index(fields=["equipment"], name="list_item_equipment_idx"),
+            models.Index(fields=["piece"], name="content_equipment_idx"),
+        ]
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        if self.equipment_list_id:
+            self.kind = self.ITEM
+        elif self.piece_id:
+            self.kind = self.CONTENT
+        else:
+            self.kind = self.PACKING
+        return super().save(*args, **kwargs)
+
+
+register_model_for_logging(EquipmentList, ModelFieldsLogConfig())
+
+
+class EquipmentListItem(EquipmentList):
+    KIND = EquipmentList.ITEM
+
+    objects = EquipmentListManager()
+
+    class Meta:
+        proxy = True
+        default_permissions = ()
+
+    def __str__(self):
+        return f"{self.equipment_list}: {self.equipment}"
+
+
+register_model_for_logging(
+    EquipmentListItem,
+    ModelFieldsLogConfig(
+        unlogged_fields=["id", "checked"],
+        attach_to_func=lambda item: (EquipmentList, item.equipment_list_id),
+    ),
+)
+
+
+class EquipmentContent(EquipmentList):
+    KIND = EquipmentList.CONTENT
+
+    objects = EquipmentListManager()
+
+    class Meta:
+        proxy = True
+        default_permissions = ()
+        ordering = ["pk"]
+
+    def __str__(self):
+        amount = f" × {self.amount}" if self.amount is not None else ""
+        return f"{self.item}{amount} · {self.expiry_date or '-'}"
+
+
+register_model_for_logging(EquipmentContent, ModelFieldsLogConfig())
+
+
+def use_current_names(groups):
+    """Rename the saved content lines in each group to their content's current name."""
+    lines = [line for group in groups for line in group]
+    names = dict(
+        EquipmentContent.objects.filter(pk__in=[line["id"] for line in lines]).values_list(
+            "pk", "item"
+        )
+    )
+    for line in lines:
+        line["item"] = names.get(line["id"], line["item"])
+
+
+# ---------------------------------------------------------------------------
+# Depot control, check-out/check-in, equipment orders, and work orders
+# ---------------------------------------------------------------------------
 
 
 def open_deviations_for(user, *, equipment=None, vehicle=None):
@@ -93,14 +593,12 @@ def open_deviations_for(user, *, equipment=None, vehicle=None):
             | models.Q(pk__in=linked)
         ).distinct()
     if vehicle is not None:
-        linked = DepoDeviationLink.objects.filter(vehicle=vehicle).values("deviation_id")
-        return qs.filter(
-            models.Q(
-                subject_content_type=vehicle_content_type(),
-                subject_object_id=vehicle.pk,
-            )
-            | models.Q(pk__in=linked)
-        ).distinct()
+        vct = vehicle_content_type()
+        linked = DepoDeviationLink.objects.filter(vehicle_id=vehicle.pk).values("deviation_id")
+        match = models.Q(pk__in=linked)
+        if vct is not None:
+            match |= models.Q(subject_content_type=vct, subject_object_id=vehicle.pk)
+        return qs.filter(match).distinct()
     return qs
 
 
@@ -170,30 +668,30 @@ def tone(ok, ordered, reported, finding=False):
 
 class DepoRecordQuerySet(models.QuerySet):
     def active(self):
-        """A run still being counted, or a checkout that still has equipment out."""
         return self.filter(completed_at__isnull=True)
 
     def emptied(self):
-        """Open runs that hold nothing any more: no piece or vehicle, no deviation and no order."""
         return self.active().filter(
-            items=None, deviation_links=None, order_items=[], vehicle=None
+            items=None, deviation_links=None, order_items=[], vehicle_id__isnull=True
         )
 
     def open_for(self, user, flow):
-        """The user's open runs of this flow."""
         return self.active().filter(flow=flow, user=user)
 
     def returnable(self):
-        """Check outs whose equipment may be checked in: made by hand, or on a drive that is over."""
-        return self.filter(flow=DepoRecord.Flow.CHECK_OUT).filter(
-            models.Q(drive__isnull=True) | models.Q(drive__closed_at__isnull=False)
-        )
+        qs = self.filter(flow=DepoRecord.Flow.CHECK_OUT)
+        VehicleBooking = get_vehicle_booking_model()
+        if VehicleBooking is None:
+            return qs.filter(drive_id__isnull=True)
+        unfinished = list(VehicleBooking.objects.unfinished().values_list("pk", flat=True))
+        if not unfinished:
+            return qs
+        return qs.exclude(drive_id__in=unfinished)
 
     def with_people(self):
-        return self.select_related("drive__vehicle", "drive__current_driver", "user", "vehicle")
+        return self.select_related("user")
 
     def with_counts(self):
-        """How many pieces a record holds and how many are done: back, or on a completed record."""
         done = models.Q(items__checked_in_at__isnull=False) | models.Q(completed_at__isnull=False)
         return self.annotate(
             total=models.Count("items", distinct=True),
@@ -201,7 +699,7 @@ class DepoRecordQuerySet(models.QuerySet):
         ).order_by(*self.model._meta.ordering)
 
     def viewable_by(self, user):
-        if user.has_perm("resourcekits.view_equipment"):
+        if user.has_perm("depo.view_equipment"):
             return self
         return self.filter(results={})
 
@@ -211,24 +709,23 @@ class DepoRecordManager(models.Manager.from_queryset(DepoRecordQuerySet)):
         return super().get_queryset().exclude(flow=DepoRecord.ORDER)
 
     def open_for_drive(self, user, drive):
-        """The check out a drive takes its equipment out on, made when it first takes any."""
         purpose = (drive.purpose or drive.location)[:100]
-        return self.get_or_create(
-            drive=drive,
+        record, __ = self.get_or_create(
+            drive_id=drive.pk,
             defaults={"flow": DepoRecord.Flow.CHECK_OUT, "purpose": purpose, "user": user},
-        )[0]
+        )
+        record._drive_cache = drive
+        return record
 
     def packed_ids(self, drive):
-        """The equipment this drive has taken off the shelf and not checked in."""
         return set(
             DepoItem.objects
             .out()
-            .filter(record__drive=drive)
+            .filter(record__drive_id=drive.pk)
             .values_list("equipment_id", flat=True)
         )
 
     def set_packed(self, drive, equipment_ids):
-        """Take the packed equipment out on the drive's check out, reporting any shortfall."""
         new = set(equipment_ids) - self.packed_ids(drive)
         if not new:
             return
@@ -238,18 +735,20 @@ class DepoRecordManager(models.Manager.from_queryset(DepoRecordQuerySet)):
 
     @transaction.atomic
     def start_run(self, user, flow, equipment, checkouts=(), plans=(), vehicle=None):
-        """Open a control, maintenance or check in over these pieces, or a maintenance of a vehicle.
-
-        The user's own open one that holds nothing any more makes way; any other second open one
-        of the flow is an IntegrityError.
-        """
         if not user.has_perm("depo.manage_equipment"):
             raise PermissionDenied
         permitted = self.returnable().filter(pk__in=checkouts)
         if set(checkouts) - set(permitted.values_list("pk", flat=True)):
             raise PermissionDenied
         self.emptied().filter(user=user, flow=flow).delete()
-        run = self.create(user=user, flow=flow, plans=list(plans), vehicle=vehicle)
+        run = self.create(
+            user=user,
+            flow=flow,
+            plans=list(plans),
+            vehicle_id=vehicle.pk if vehicle is not None else None,
+        )
+        if vehicle is not None:
+            run._vehicle_cache = vehicle
         if flow == DepoRecord.Flow.MAINTENANCE:
             served = run_plans(equipment, run.plans, [vehicle] if vehicle else ())
             waiting = WorkOrder.objects.open().filter(record__user=None)
@@ -267,7 +766,6 @@ class DepoRecordManager(models.Manager.from_queryset(DepoRecordQuerySet)):
         return run
 
     def report_short(self, user, short, checkout, names):
-        """Report what a check out left short in one deviation on it, naming the packing lists."""
         if not short or not reports_deviations():
             return
         Deviation = get_deviation_model()
@@ -310,7 +808,6 @@ class OrderStatus(models.TextChoices):
 
 
 class DepoRecord(models.Model):
-    # An equipment order is a record of its own type; DepoOrder shows those.
     ORDER = "order"
 
     class Flow(models.TextChoices):
@@ -321,7 +818,6 @@ class DepoRecord(models.Model):
 
         @property
         def route(self):
-            """The url name prefix of the flow's pages; a check in and a maintenance have their own."""
             return {"check_in": "depo:checkin_", "maintenance": "depo:maintenance_"}.get(
                 self.value, "depo:"
             )
@@ -338,39 +834,18 @@ class DepoRecord(models.Model):
         related_name="depo_records",
         verbose_name=_("Responsible"),
     )
-    # Check out only: the drive the equipment went out on; empty for one made by hand.
-    drive = models.ForeignKey(
-        "vehicles.VehicleBooking",
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        db_index=False,
-        related_name="depo_records",
-        verbose_name=_("Drive"),
-    )
-    # The vehicle chosen when equipment was checked out by hand, or the one a maintenance is of.
-    vehicle = models.ForeignKey(
-        "vehicles.Vehicle",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        db_index=False,
-        related_name="depo_records",
-        verbose_name=_("Vehicle"),
-    )
+    # Optional ephios-vehicles integration IDs (decoupled so depo installs standalone on stock ephios).
+    drive_id = models.PositiveBigIntegerField(null=True, blank=True, verbose_name=_("Drive"))
+    vehicle_id = models.PositiveBigIntegerField(null=True, blank=True, verbose_name=_("Vehicle"))
     purpose = models.CharField(max_length=100, blank=True, verbose_name=_("Purpose"))
     started_at = models.DateTimeField(default=timezone.now, verbose_name=_("Started"))
-    # When a run was completed, or when the last item of a check out came back.
     completed_at = models.DateTimeField(null=True, blank=True, verbose_name=_("Completed"))
     summary = models.TextField(blank=True)
     results = models.JSONField(default=dict)
     order_items = models.JSONField(default=list)
     next_dates = models.JSONField(default=dict)
     notes = models.JSONField(default=dict)
-    # The maintenance plans picked for a maintenance; an unpicked piece serves its soonest due.
     plans = models.JSONField(default=list)
-    # An equipment order: its status, who decided it and when, its lines, and the run that asked
-    # for it. The order's requester is the user, its time started_at.
     status = models.CharField(
         max_length=10, choices=OrderStatus, blank=True, verbose_name=_("Status")
     )
@@ -396,6 +871,19 @@ class DepoRecord(models.Model):
 
     objects = DepoRecordManager()
 
+    def __init__(self, *args, **kwargs):
+        drive = kwargs.pop("drive", None)
+        vehicle = kwargs.pop("vehicle", None)
+        if drive is not None and "drive_id" not in kwargs:
+            kwargs["drive_id"] = drive.pk
+        if vehicle is not None and "vehicle_id" not in kwargs:
+            kwargs["vehicle_id"] = vehicle.pk
+        super().__init__(*args, **kwargs)
+        if drive is not None:
+            self._drive_cache = drive
+        if vehicle is not None:
+            self._vehicle_cache = vehicle
+
     @classmethod
     def active_for(cls, user, flow=Flow.CONTROL):
         return cls.objects.open_for(user, flow).first()
@@ -415,20 +903,60 @@ class DepoRecord(models.Model):
                 & ~models.Q(flow__in=["check_out", "order", "maintenance"]),
             ),
             models.UniqueConstraint(
-                fields=["drive"],
+                fields=["drive_id"],
                 name="depocontrol_one_per_drive",
-                condition=models.Q(drive__isnull=False),
+                condition=models.Q(drive_id__isnull=False),
             ),
         ]
         indexes = [
             models.Index(fields=["flow", "completed_at"], name="depocontrol_flow_idx"),
             models.Index(fields=["record"], name="depocontrol_record_idx"),
             models.Index(fields=["user"], name="depocontrol_user_idx"),
-            models.Index(fields=["vehicle"], name="depocontrol_vehicle_idx"),
+            models.Index(fields=["vehicle_id"], name="depocontrol_vehicle_idx"),
         ]
 
     def __str__(self):
         return self.purpose or self.reference
+
+    @property
+    def drive(self):
+        if not self.drive_id:
+            return None
+        if hasattr(self, "_drive_cache"):
+            return self._drive_cache
+        VehicleBooking = get_vehicle_booking_model()
+        if VehicleBooking is None:
+            self._drive_cache = None
+            return None
+        self._drive_cache = (
+            VehicleBooking.objects.select_related("vehicle", "current_driver")
+            .filter(pk=self.drive_id)
+            .first()
+        )
+        return self._drive_cache
+
+    @drive.setter
+    def drive(self, value):
+        self.drive_id = value.pk if value is not None else None
+        self._drive_cache = value
+
+    @property
+    def vehicle(self):
+        if not self.vehicle_id:
+            return None
+        if hasattr(self, "_vehicle_cache"):
+            return self._vehicle_cache
+        Vehicle = get_vehicle_model()
+        if Vehicle is None:
+            self._vehicle_cache = None
+            return None
+        self._vehicle_cache = Vehicle.objects.filter(pk=self.vehicle_id).first()
+        return self._vehicle_cache
+
+    @vehicle.setter
+    def vehicle(self, value):
+        self.vehicle_id = value.pk if value is not None else None
+        self._vehicle_cache = value
 
     @property
     def equipment(self):
@@ -455,16 +983,18 @@ class DepoRecord(models.Model):
 
     @property
     def is_returnable(self):
-        return not self.drive_id or bool(self.drive.closed_at)
+        if not self.drive_id:
+            return True
+        drive = self.drive
+        return drive is None or bool(drive.closed_at)
 
     @property
     def car(self):
-        """The vehicle a check out went in, or the one a check in's pieces came back from.
-
-        A drive without a vehicle went by private car.
-        """
         if self.drive_id:
-            return self.drive.vehicle or _("Private car")
+            drive = self.drive
+            if drive is not None:
+                return drive.vehicle or _("Private car")
+            return None
         if self.flow == self.Flow.CHECK_IN:
             returned = (item.returns.record.car for item in self.items.all() if item.returns_id)
             return next(filter(None, returned), None)
@@ -472,31 +1002,27 @@ class DepoRecord(models.Model):
 
     @property
     def on_vehicle(self):
-        """Whether this is the maintenance of a vehicle; such a run holds no equipment."""
         return self.flow == self.Flow.MAINTENANCE and self.vehicle_id is not None
 
     @property
     def responsible(self):
-        """The driver of a drive's check out, otherwise whoever did it."""
-        return self.drive.current_driver if self.drive_id else self.user
+        if self.drive_id and (drive := self.drive) is not None:
+            return drive.current_driver
+        return self.user
 
     @property
     def passed(self):
-        """Whether every piece of a completed run passed."""
         return all(result.get("ok") for result in self.results.values())
 
     @property
     def finding_count(self):
-        """How many pieces a run counted with a finding."""
         return sum(bool(entry["finding"]) for entry in self.results.values())
 
     @property
     def has_linked_deviations(self):
-        """Whether this record has any linked deviations (uses prefetch cache when prefetched)."""
         return reports_deviations() and bool(self.deviation_links.all())
 
     def linked_deviations(self, *, only_when_enabled=True):
-        """QuerySet of Deviation rows linked to this record, or None if ephios_deviations is not installed."""
         Deviation = get_deviation_model()
         if Deviation is None:
             return None
@@ -505,20 +1031,15 @@ class DepoRecord(models.Model):
         return Deviation.objects.filter(pk__in=self.deviation_links.values("deviation_id"))
 
     def link_deviation(self, deviation, *, equipment=None, vehicle=None):
-        """Associate a Deviation with this record and optional equipment or vehicle."""
         return DepoDeviationLink.objects.get_or_create(
             record=self,
             deviation_id=deviation.pk,
             equipment=equipment,
-            vehicle=vehicle,
+            vehicle_id=vehicle.pk if vehicle is not None else None,
         )[0]
 
     @transaction.atomic
     def take(self, user, equipment_ids, plans):
-        """Take one of each piece not already out off the shelf, even when the shelf is empty.
-
-        Returns, per piece, how far the shelf went below zero, which it reports in one deviation.
-        """
         if not user.has_perm("depo.manage_equipment"):
             raise PermissionDenied
         record = DepoRecord.objects.select_for_update().get(pk=self.pk)
@@ -561,18 +1082,15 @@ class DepoRecord(models.Model):
         return short
 
     def returning(self):
-        """The still-out items a check in run brings back."""
         return DepoItem.objects.out().filter(returned_by__record=self)
 
     def listed(self):
-        """What each piece a check in brings back went out with, unless one went out on its own."""
         returned = DepoItem.objects.filter(returned_by__record=self)
         alone = returned.filter(contents__isnull=True).values("equipment")
         planned = returned.exclude(equipment__in=alone)
         return merged_contents(planned.values_list("equipment", "contents"))
 
     def pieces(self):
-        """Each piece of the run by shelf, with how it was answered and the lines its card lists."""
         if self.on_vehicle:
             return self.answered()
         equipment = self.equipment.with_related()
@@ -591,14 +1109,13 @@ class DepoRecord(models.Model):
         return pieces
 
     def answered(self, pieces=()):
-        """Each piece with how the run answered it; a vehicle's maintenance answers its vehicle."""
         from ephios_depo.forms import MaintenanceSettingsForm
 
         ordered = {row["id"]: row["reason"] for row in self.order_items}
         coming_back = out = Counter()
         plans = {}
         if self.on_vehicle:
-            pieces = [self.vehicle]
+            pieces = [self.vehicle] if self.vehicle is not None else []
         else:
             coming_back = Counter(self.returning().values_list("equipment_id", flat=True))
             out = Counter(
@@ -627,9 +1144,7 @@ class DepoRecord(models.Model):
                 piece.expected, piece.counted, piece.finding, piece.lines = 1, None, False, []
             else:
                 piece.expected = piece.amount + coming_back[piece.pk]
-                # A piece reported without being ticked OK did not come back.
                 piece.counted = piece.expected if piece.ok or not piece.reported else piece.amount
-                # Pieces still out on another checkout are the depot's; low stock is what it has.
                 owned = piece.counted + out[piece.pk] - coming_back[piece.pk]
                 low = piece.min_amount is not None and owned < piece.min_amount
                 piece.finding = low and self.flow != self.Flow.MAINTENANCE
@@ -641,30 +1156,36 @@ class DepoRecord(models.Model):
         return pieces
 
     def next_date_of(self, plan):
-        """The date a maintenance makes a plan due again: the one chosen for its piece, else its own."""
         chosen = parse_date(self.next_dates.get(str(plan.subject_id), ""))
         return chosen or next_maintenance(plan)
 
     def complete(self, user):
-        """Complete a run its caller has locked, inside the caller's transaction."""
         if not user.has_perm("depo.manage_equipment"):
             raise PermissionDenied
-        checkouts = self.returning().values("record")
-        list(
-            VehicleBooking.objects
-            .select_for_update(of=("self",))
-            .filter(depo_records__in=checkouts)
-            .order_by("pk")
-        )
-        list(
-            DepoRecord.objects
-            .select_for_update(of=("self",))
-            .filter(pk__in=checkouts)
-            .order_by("pk")
-        )
-        permitted = DepoRecord.objects.returnable()
-        if DepoRecord.objects.filter(pk__in=checkouts).exclude(pk__in=permitted).exists():
-            raise PermissionDenied
+        checkouts = list(self.returning().values_list("record_id", flat=True).distinct())
+        if checkouts:
+            if (VehicleBooking := get_vehicle_booking_model()) is not None:
+                drive_ids = list(
+                    DepoRecord.objects.filter(pk__in=checkouts, drive_id__isnull=False)
+                    .values_list("drive_id", flat=True)
+                    .distinct()
+                )
+                if drive_ids:
+                    list(
+                        VehicleBooking.objects
+                        .select_for_update(of=("self",))
+                        .filter(pk__in=drive_ids)
+                        .order_by("pk")
+                    )
+            list(
+                DepoRecord.objects
+                .select_for_update(of=("self",))
+                .filter(pk__in=checkouts)
+                .order_by("pk")
+            )
+            permitted = DepoRecord.objects.returnable()
+            if DepoRecord.objects.filter(pk__in=checkouts).exclude(pk__in=permitted).exists():
+                raise PermissionDenied
         if self.on_vehicle:
             pieces = self.answered()
         else:
@@ -718,15 +1239,12 @@ class DepoRecord(models.Model):
         }
         self.completed_at = timezone.now()
         self.save(update_fields=["results", "completed_at"])
-        # After completed_at, so each plan's next work order opens beside the closed one.
         for plan in plans:
             if plan.pk in passed and plan.enabled:
                 plan.work_orders.filter(record=None).update(record=self)
                 plan.next_due = self.next_date_of(plan)
                 plan.enabled = plan.next_due is not None
-            # Saved either way, so a job that did not pass opens its next work order still due.
             plan.save(update_fields=["next_due", "enabled"])
-        # update() stores the name without a line in the record's edit history.
         DepoRecord.objects.filter(pk=self.pk).update(purpose=purpose)
         if not reports_deviations():
             return
@@ -742,7 +1260,6 @@ class DepoRecord(models.Model):
 
     @transaction.atomic
     def create_equipment_order(self, user):
-        """Raise the order this run asks for, or nothing when it asks for nothing."""
         if not self.order_items:
             return None
         chosen = {
@@ -765,7 +1282,6 @@ class DepoRecord(models.Model):
 register_model_for_logging(
     DepoRecord,
     ModelFieldsLogConfig(
-        # A running control saves itself as it is filled in; its draft is not the history.
         unlogged_fields=[
             "id",
             "started_at",
@@ -779,6 +1295,8 @@ register_model_for_logging(
             "decided_at",
             "lines",
             "record",
+            "drive_id",
+            "vehicle_id",
         ]
     ),
 )
@@ -786,7 +1304,7 @@ register_model_for_logging(
 
 @dont_log
 class DepoDeviationLink(models.Model):
-    """Links a DepoRecord to an optional ephios_deviations.Deviation without a cross-app FK."""
+    """Links a DepoRecord to an optional ephios_deviations.Deviation without cross-app FKs."""
 
     record = models.ForeignKey(
         DepoRecord,
@@ -797,28 +1315,27 @@ class DepoDeviationLink(models.Model):
     )
     deviation_id = models.PositiveBigIntegerField()
     equipment = models.ForeignKey(
-        "resourcekits.Equipment",
+        Equipment,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         db_index=False,
         related_name="depo_deviation_links",
     )
-    vehicle = models.ForeignKey(
-        "vehicles.Vehicle",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        db_index=False,
-        related_name="depo_deviation_links",
-    )
+    vehicle_id = models.PositiveBigIntegerField(null=True, blank=True)
+
+    def __init__(self, *args, **kwargs):
+        vehicle = kwargs.pop("vehicle", None)
+        if vehicle is not None and "vehicle_id" not in kwargs:
+            kwargs["vehicle_id"] = vehicle.pk
+        super().__init__(*args, **kwargs)
 
     class Meta:
         indexes = [
             models.Index(fields=["record"], name="depodevlink_record_idx"),
             models.Index(fields=["deviation_id"], name="depodevlink_deviation_idx"),
             models.Index(fields=["equipment"], name="depodevlink_equipment_idx"),
-            models.Index(fields=["vehicle"], name="depodevlink_vehicle_idx"),
+            models.Index(fields=["vehicle_id"], name="depodevlink_vehicle_idx"),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -827,8 +1344,8 @@ class DepoDeviationLink(models.Model):
                 name="depodevlink_record_dev_eq_uniq",
             ),
             models.UniqueConstraint(
-                fields=["record", "deviation_id", "vehicle"],
-                condition=models.Q(vehicle__isnull=False),
+                fields=["record", "deviation_id", "vehicle_id"],
+                condition=models.Q(vehicle_id__isnull=False),
                 name="depodevlink_record_dev_veh_uniq",
             ),
         ]
@@ -836,7 +1353,6 @@ class DepoDeviationLink(models.Model):
 
 class DepoItemQuerySet(models.QuerySet):
     def out(self):
-        """The pieces a check out has taken and not yet got back."""
         return self.filter(record__flow=DepoRecord.Flow.CHECK_OUT, checked_in_at__isnull=True)
 
 
@@ -852,18 +1368,15 @@ class DepoItem(models.Model):
         verbose_name=_("Record"),
     )
     equipment = models.ForeignKey(
-        "resourcekits.Equipment",
+        Equipment,
         on_delete=models.CASCADE,
         db_index=False,
         related_name="depo_items",
         verbose_name=_("Equipment"),
     )
-    # Check out only: when it was taken, and when it came back; empty while it is still out.
     checked_out_at = models.DateTimeField(null=True, blank=True, verbose_name=_("Checked out"))
     checked_in_at = models.DateTimeField(null=True, blank=True, verbose_name=_("Checked in"))
-    # Check out only: the contents its packing plans listed; None when it was taken on its own.
     contents = models.JSONField(null=True, blank=True)
-    # Check in only: the checked-out item this piece brings back.
     returns = models.ForeignKey(
         "self",
         on_delete=models.SET_NULL,
@@ -898,17 +1411,15 @@ class DepoItem(models.Model):
 
     @transaction.atomic
     def bring_back(self, user, *, lost=False):
-        """Check this item in, raising the stock by one even past what bookings have reserved.
-
-        A lost item is closed without raising the stock, and the stock history says so.
-        """
-        drive = (
-            VehicleBooking.objects
-            .select_for_update(of=("self",))
-            .filter(depo_records=self.record_id)
-            .first()
-        )
         record = DepoRecord.objects.select_for_update().get(pk=self.record_id)
+        drive = None
+        if record.drive_id and (VehicleBooking := get_vehicle_booking_model()) is not None:
+            drive = (
+                VehicleBooking.objects
+                .select_for_update(of=("self",))
+                .filter(pk=record.drive_id)
+                .first()
+            )
         if not user.has_perm("depo.manage_equipment"):
             raise PermissionDenied
         if drive is not None and drive.closed_at is None:
@@ -939,12 +1450,11 @@ LEAD_TIME = timedelta(days=7)
 
 class DepoOrderQuerySet(models.QuerySet):
     def viewable_by(self, user):
-        # Approvers and receivers read every order, anyone else only while they may see equipment.
         if user.has_perm("depo.approve_equipment_order") or user.has_perm(
             "depo.receive_equipment_order"
         ):
             return self
-        return self if user.has_perm("resourcekits.view_equipment") else self.none()
+        return self if user.has_perm("depo.view_equipment") else self.none()
 
     def with_people(self):
         return self.select_related("record", "user", "decided_by")
@@ -991,7 +1501,6 @@ class DepoOrder(DepoRecord):
         return line.get("status", self.status)
 
     def line_date(self, line):
-        """The date a line's state is about: its delivery, its rejection, or when it is expected."""
         status = self.line_status(line)
         if status == self.Status.RECEIVED and line.get("received_on"):
             return parse_date(line["received_on"])
@@ -1013,7 +1522,6 @@ class DepoOrder(DepoRecord):
 
     @property
     def delivery(self):
-        """When the order is expected in full, or its last delivery or decision once closed."""
         return max(self.line_date(line) for line in self.open_lines or self.lines)
 
     def update_status_from_lines(self):
@@ -1028,14 +1536,12 @@ class DepoOrder(DepoRecord):
         )
 
     def locked(self, expected=None):
-        """This order under its row lock; with a step, refused unless it still waits for that one."""
         equipment_order = DepoOrder.objects.select_for_update().get(pk=self.pk)
         if expected is not None and equipment_order.status != expected:
             raise ValidationError(_("Unable to complete this action."))
         return equipment_order
 
     def posted_lines(self, positions):
-        """The line numbers a form posted, each one of this order's."""
         if not positions:
             raise ValidationError(_("Check the form and try again."))
         field = IntegerField(min_value=0, max_value=len(self.lines) - 1)
@@ -1070,7 +1576,6 @@ class DepoOrder(DepoRecord):
 
     @transaction.atomic
     def set_expected(self, user, position, expected):
-        """Move the expected delivery of one line that is still to come."""
         if not user.has_perm("depo.approve_equipment_order"):
             raise PermissionDenied
         equipment_order = self.locked()
@@ -1099,7 +1604,6 @@ class DepoOrder(DepoRecord):
 
 
 def order_lines(order):
-    """Each line's status under the piece it asks for; the order's history reads line by line."""
     return {
         f"{line.get('location', '')} {line.get('title', '')}": (
             str(OrderStatus(status).label) if (status := order.line_status(line)) else ""
@@ -1108,7 +1612,6 @@ def order_lines(order):
     }
 
 
-# The decision's user and time are the entry's own; the lines show through order_lines.
 register_model_for_logging(
     DepoOrder,
     ModelFieldsLogConfig(
@@ -1125,8 +1628,8 @@ register_model_for_logging(
             "lines",
             "decided_by",
             "decided_at",
-            "drive",
-            "vehicle",
+            "drive_id",
+            "vehicle_id",
         ],
         initial_recorders_func=lambda order: [DerivedFieldsLogRecorder(order_lines)],
     ),
@@ -1135,7 +1638,6 @@ register_model_for_logging(
 
 @transaction.atomic
 def change_schedule(plan, **values):
-    """Change a maintenance plan under its row lock; saves only a change."""
     plan = MaintenancePlan.objects.select_for_update().get(pk=plan.pk)
     changed = [name for name, value in values.items() if getattr(plan, name) != value]
     for name in changed:
@@ -1147,44 +1649,59 @@ class WorkOrderQuerySet(models.QuerySet):
     def open(self):
         return self.filter(record__completed_at=None)
 
-    def open_for(self, user, **subject):
-        """Open work orders of one piece or these vehicles, annotated with open-deviation status."""
-        on_vehicle = any(k.startswith("vehicle") for k in subject)
-        field, related = (
-            ("vehicle", "vehicle") if on_vehicle else ("equipment", "equipment__location")
-        )
-        qs = self.open().filter(plan__enabled=True, **subject).select_related("plan", related)
+    def open_for(self, user, *, equipment=None, vehicle=None, vehicle__in=None):
+        on_vehicle = vehicle is not None or vehicle__in is not None
+        if vehicle is not None:
+            filters = {"vehicle_id": vehicle.pk}
+        elif vehicle__in is not None:
+            ids = [v.pk if hasattr(v, "pk") else v for v in vehicle__in]
+            filters = {"vehicle_id__in": ids}
+        else:
+            filters = {"equipment": equipment}
+        qs = self.open().filter(plan__enabled=True, **filters).select_related("plan")
+        if not on_vehicle:
+            qs = qs.select_related("equipment__location").prefetch_related("equipment__contents")
         if reports_deviations() and (Deviation := get_deviation_model()) is not None:
             visible_open = Deviation.objects.viewable_by(user).open()
             subject_ct = vehicle_content_type() if on_vehicle else ContentType.objects.get_for_model(Equipment)
-            direct = visible_open.filter(
-                subject_content_type=subject_ct,
-                subject_object_id=models.OuterRef(f"{field}_id"),
-            )
-            via_link = DepoDeviationLink.objects.filter(
-                **{f"{field}_id": models.OuterRef(f"{field}_id")},
-                deviation_id__in=visible_open.values("pk"),
-            )
-            qs = qs.annotate(has_deviation=models.Exists(direct) | models.Exists(via_link))
+            field = "vehicle_id" if on_vehicle else "equipment_id"
+            if subject_ct is not None:
+                direct = visible_open.filter(
+                    subject_content_type=subject_ct,
+                    subject_object_id=models.OuterRef(field),
+                )
+                via_link = DepoDeviationLink.objects.filter(
+                    **{field: models.OuterRef(field)},
+                    deviation_id__in=visible_open.values("pk"),
+                )
+                qs = qs.annotate(has_deviation=models.Exists(direct) | models.Exists(via_link))
+            else:
+                qs = qs.annotate(has_deviation=models.Value(False, output_field=models.BooleanField()))
         else:
             qs = qs.annotate(has_deviation=models.Value(False, output_field=models.BooleanField()))
-        return (
-            qs.order_by("vehicle__name", "pk")
-            if on_vehicle
-            else qs.prefetch_related("equipment__contents").order_by("pk")
-        )
+        if on_vehicle:
+            orders = hydrate_workorder_vehicles(qs.order_by("pk"))
+            orders.sort(key=lambda o: (o.vehicle.name if o.vehicle else "", o.pk))
+            return orders
+        return qs.order_by("pk")
 
-    def done_for(self, **subject):
-        """The last 20 completed work orders of a piece or a vehicle, latest first."""
-        related = "vehicle" if "vehicle" in subject else "equipment__location"
-        return (
-            self
-            .filter(**subject)
+    def done_for(self, *, equipment=None, vehicle=None):
+        if vehicle is not None:
+            qs = self.filter(vehicle_id=vehicle.pk)
+        else:
+            qs = self.filter(equipment=equipment).select_related("equipment__location")
+        qs = (
+            qs
             .exclude(record__completed_at=None)
-            .select_related(related, "record__user", "record__drive__current_driver")
+            .select_related("record__user")
             .prefetch_related("record__deviation_links")
             .order_by("-record__completed_at")[:20]
         )
+        orders = list(qs)
+        if vehicle is not None:
+            hydrate_workorder_vehicles(orders)
+        hydrate_vehicle_refs(o.record for o in orders if o.record is not None)
+        return orders
 
 
 @dont_log
@@ -1201,14 +1718,7 @@ class WorkOrder(models.Model):
         db_index=False,
         related_name="work_orders",
     )
-    vehicle = models.ForeignKey(
-        "vehicles.Vehicle",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        db_index=False,
-        related_name="work_orders",
-    )
+    vehicle_id = models.PositiveBigIntegerField(null=True, blank=True)
     plan = models.ForeignKey(
         MaintenancePlan,
         on_delete=models.SET_NULL,
@@ -1228,10 +1738,18 @@ class WorkOrder(models.Model):
     title = models.CharField(max_length=200, blank=True)
     due = models.DateField(null=True, blank=True)
 
+    def __init__(self, *args, **kwargs):
+        vehicle = kwargs.pop("vehicle", None)
+        if vehicle is not None and "vehicle_id" not in kwargs:
+            kwargs["vehicle_id"] = vehicle.pk
+        super().__init__(*args, **kwargs)
+        if vehicle is not None:
+            self._vehicle_cache = vehicle
+
     class Meta:
         indexes = [
             models.Index(fields=["equipment", "record"], name="workorder_equipment_idx"),
-            models.Index(fields=["vehicle", "record"], name="workorder_vehicle_idx"),
+            models.Index(fields=["vehicle_id", "record"], name="workorder_vehicle_idx"),
             models.Index(fields=["record"], name="workorder_record_idx"),
             models.Index(fields=["plan", "record"], name="workorder_plan_idx"),
         ]
@@ -1241,11 +1759,31 @@ class WorkOrder(models.Model):
         return f"WO-{self.pk}"
 
     @property
+    def vehicle(self):
+        if not self.vehicle_id:
+            return None
+        if hasattr(self, "_vehicle_cache"):
+            return self._vehicle_cache
+        Vehicle = get_vehicle_model()
+        if Vehicle is None:
+            self._vehicle_cache = None
+            return None
+        self._vehicle_cache = Vehicle.objects.filter(pk=self.vehicle_id).first()
+        return self._vehicle_cache
+
+    @vehicle.setter
+    def vehicle(self, value):
+        self.vehicle_id = value.pk if value is not None else None
+        self._vehicle_cache = value
+
+    @property
+    def is_vehicle(self):
+        return self.vehicle_id is not None
+
+    @property
     def subject(self):
-        """What the work order maintains: its vehicle, else its piece."""
         return self.vehicle if self.vehicle_id else self.equipment
 
     @property
     def subject_id(self):
-        """The id its result is kept under: the vehicle's, else the piece's."""
         return self.vehicle_id or self.equipment_id

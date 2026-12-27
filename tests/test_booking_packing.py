@@ -3,7 +3,7 @@ from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
 from ephios_depo.models import DepoRecord
-from ephios_resourcekits.models import Equipment
+from ephios_depo.models import Equipment
 from ephios_vehicles.models import DriveType, Vehicle, VehicleBooking
 from tests.conftest import SharedResourceTestCase
 
@@ -54,8 +54,8 @@ class BookingPackingTests(SharedResourceTestCase):
         crew = UserProfile.objects.create(email="sar-crew@example.test")
         for permission in (
             "vehicles.add_vehicle_log",
-            "resourcekits.view_equipment",
-            "resourcekits.view_equipment_list",
+            "depo.view_equipment",
+            "depo.view_equipment_list",
         ):
             assign_perm(permission, crew)
         drive = VehicleBooking.objects.start(
@@ -79,8 +79,8 @@ class BookingPackingTests(SharedResourceTestCase):
         for permission in (
             "vehicles.add_vehicle_log",
             "depo.manage_equipment",
-            "resourcekits.view_equipment",
-            "resourcekits.view_equipment_list",
+            "depo.view_equipment",
+            "depo.view_equipment_list",
         ):
             assign_perm(permission, crew)
         drive = VehicleBooking.objects.start(
@@ -100,7 +100,7 @@ class BookingPackingTests(SharedResourceTestCase):
     def test_viewing_equipment_alone_offers_and_takes_no_other_equipment(self):
         torch = Equipment.objects.create(title="Torch", amount=2, location=self.equipment.location)
         viewer = UserProfile.objects.create(email="sar-viewer@example.test")
-        assign_perm("resourcekits.view_equipment", viewer)
+        assign_perm("depo.view_equipment", viewer)
         self.client.force_login(viewer)
         self.assertEqual(self.client.get("/packing-lists/booking/").status_code, 403)
         self.client.post("/packing-lists/booking/", {"packed": [torch.pk]})

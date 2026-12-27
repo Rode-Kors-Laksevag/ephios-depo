@@ -10,7 +10,7 @@
                 {% if work_order.vehicle_id %}
                     <li><a class="dropdown-item" href="{{ work_order.vehicle.get_absolute_url }}"><span class="fas fa-{{ work_order.vehicle.icon }}"></span> {% translate "Vehicle" %}</a></li>
                 {% else %}
-                    <li><a class="dropdown-item" href="{% url 'resourcekits:equipment_detail' work_order.equipment.pk %}"><span class="fas fa-box"></span> {% translate "Equipment" %}</a></li>
+                    <li><a class="dropdown-item" href="{% url 'depo:equipment_detail' work_order.equipment.pk %}"><span class="fas fa-box"></span> {% translate "Equipment" %}</a></li>
                 {% endif %}
                 {% if changeable and work_order.plan and not work_order.record %}
                     <li><a class="dropdown-item" href="{% url 'depo:maintenance_settings' work_order.plan.pk %}"><span class="fas fa-wrench"></span> {% translate "Maintenance settings" %}</a></li>
@@ -31,7 +31,6 @@
             {% include "depo/fragments/equipment_card.html" %}
         {% endif %}
     </div>
-    {# Back on the left and the start on the right of one line, as on the depot's other pages. #}
     <div class="mb-3">
         <a class="btn btn-secondary action-navigate-back no-print" href="{% url 'depo:schedule' %}">{% translate "Back" %}</a>
         {% if work_order.plan and startable %}

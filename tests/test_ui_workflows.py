@@ -8,8 +8,8 @@ from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
 from ephios_depo.forms import ScheduleFilterForm
-from ephios_depo.models import DepoItem, DepoOrder, DepoRecord
-from ephios_resourcekits.models import Equipment, EquipmentLocation, MaintenancePlan
+from ephios_depo.models import DepoItem, DepoOrder, DepoRecord, MaintenancePlan
+from ephios_depo.models import Equipment, EquipmentLocation
 from tests.conftest import enable_plugins
 from tests.conftest import scheduled, set_schedule
 
@@ -126,12 +126,12 @@ class DepoWorkflowTests(TestCase):
             equipment=piece, enabled=True, next_due=timezone.localdate()
         )
         member = UserProfile.objects.create(email="maintenance-ui@example.test")
-        assign_perm("resourcekits.view_equipment", member)
+        assign_perm("depo.view_equipment", member)
         assign_perm("depo.manage_equipment", member)
         self.client.force_login(member)
         detail = reverse("depo:work_order", args=[piece.work_orders.get(record=None).pk])
         settings = reverse("depo:maintenance_settings", args=[plan.pk])
         self.assertNotContains(self.client.get(detail), f'href="{settings}"')
-        assign_perm("resourcekits.change_equipment", member)
+        assign_perm("depo.change_equipment", member)
         self.assertContains(self.client.get(detail), f'href="{settings}"')
         self.assertEqual(self.client.get(settings).status_code, 200)

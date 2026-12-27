@@ -11,7 +11,7 @@
     </div>
 
     <form method="post">{% csrf_token %}
-        <p>{% if not equipment.equipment_id %}{% blocktranslate trimmed with title=equipment.subject.name %}
+        <p>{% if equipment.is_vehicle %}{% blocktranslate trimmed with title=equipment.subject.name %}
             Are you sure you want to remove the vehicle {{ title }} from maintenance?
         {% endblocktranslate %}{% else %}{% blocktranslate trimmed with title=equipment.equipment.title %}
             Are you sure you want to remove the equipment {{ title }} from maintenance?

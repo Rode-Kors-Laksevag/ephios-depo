@@ -1,18 +1,19 @@
 from django.urls import reverse
 from django.views.generic import DetailView, TemplateView
 
-from ephios.core.plugins import is_receiver_path_enabled
 from ephios.extra.mixins import CustomPermissionRequiredMixin
 from ephios_depo.forms import CheckoutFilterForm
+from ephios_depo.integrations import has_vehicles
 from ephios_depo.models import (
     DepoDeviationLink,
     DepoItem,
     DepoRecord,
+    Equipment,
     by_shelf,
+    hydrate_vehicle_refs,
     reports_deviations,
     tone,
 )
-from ephios_resourcekits.models import Equipment
 
 EQUIPMENT_IN_USE_LIMIT = 200
 
@@ -27,7 +28,7 @@ def back_url(user, flow=None):
         return reverse("depo:schedule")
     if user.has_perm("depo.manage_equipment"):
         return reverse("depo:overview")
-    if is_receiver_path_enabled("ephios_vehicles") and user.has_perm("vehicles.view_vehicle"):
+    if has_vehicles() and user.has_perm("vehicles.view_vehicle"):
         return reverse("vehicles:vehicle_list")
     return reverse("core:home")
 
@@ -39,16 +40,18 @@ class OverviewView(CustomPermissionRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         records = checkouts()
         filter_form = CheckoutFilterForm(self.request.GET or None, checkouts=records)
+        in_use = list(
+            filter_form
+            .filter_checkouts(records)
+            .with_people()
+            .with_counts()
+            .prefetch_related("items__equipment__location", "deviation_links")[
+                :EQUIPMENT_IN_USE_LIMIT
+            ]
+        )
+        hydrate_vehicle_refs(in_use)
         return super().get_context_data(
-            equipment_in_use=list(
-                filter_form
-                .filter_checkouts(records)
-                .with_people()
-                .with_counts()
-                .prefetch_related("items__equipment__location", "deviation_links")[
-                    :EQUIPMENT_IN_USE_LIMIT
-                ]
-            ),
+            equipment_in_use=in_use,
             filter_form=filter_form,
             **kwargs,
         )
@@ -62,7 +65,6 @@ class CheckoutDetailView(CustomPermissionRequiredMixin, DetailView):
     queryset = DepoRecord.objects.filter(flow=DepoRecord.Flow.CHECK_OUT).with_people()
 
     def get_context_data(self, **kwargs):
-        """The pieces still out, or every piece it took once it is checked in."""
         items = self.object.items if self.object.completed_at else self.object.items.out()
         listed = dict(items.values_list("equipment", "contents"))
         pieces = Equipment.objects.filter(pk__in=listed).with_related()

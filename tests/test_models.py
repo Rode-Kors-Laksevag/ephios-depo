@@ -6,14 +6,14 @@ from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
 from ephios_depo.models import DepoItem, DepoRecord
-from ephios_resourcekits.models import Equipment, EquipmentList, EquipmentLocation
+from ephios_depo.models import Equipment, EquipmentList, EquipmentLocation
 from ephios_vehicles.models import Vehicle, VehicleBooking
 
 
 class DepoCheckoutTests(TestCase):
     def setUp(self):
         self.user = UserProfile.objects.create(email="depo@example.test", display_name="Depo")
-        for permission in ("resourcekits.view_equipment", "depo.manage_equipment"):
+        for permission in ("depo.view_equipment", "depo.manage_equipment"):
             assign_perm(permission, self.user)
         shelf = EquipmentLocation.objects.create(name="Store")
         self.radio = Equipment.objects.create(title="Radio", amount=5, location=shelf)
@@ -91,7 +91,7 @@ class DepoCheckoutTests(TestCase):
     ):
         self.take(self.radio, self.bag)
         radio_item, bag_item = (
-            self.checkout.items.get(equipment=piece) for piece in (self.radio, self.bag)
+            self.checkout.items.filter(equipment=piece).get() for piece in (self.radio, self.bag)
         )
         radio_item.bring_back(self.user)
         self.assertEqual(self.amounts(), {"Radio": 5, "Bag": 1})
@@ -113,7 +113,7 @@ class DepoCheckoutTests(TestCase):
 
     def test_checking_in_all_brings_back_every_item_still_out(self):
         self.take(self.radio, self.bag)
-        self.checkout.items.get(equipment=self.radio).bring_back(self.user)
+        self.checkout.items.filter(equipment=self.radio).get().bring_back(self.user)
         self.bring_back_all(self.checkout)
         self.assertEqual(self.amounts(), {"Radio": 5, "Bag": 2})
         self.assertFalse(self.checkout.items.out().exists())
@@ -182,7 +182,7 @@ class DepoCheckoutTests(TestCase):
         self.take(self.radio, self.bag)
         self.take(self.radio, checkout=other)
         radio_item, bag_item = (
-            self.checkout.items.get(equipment=piece) for piece in (self.radio, self.bag)
+            self.checkout.items.filter(equipment=piece).get() for piece in (self.radio, self.bag)
         )
         other_item = other.items.get()
         run = DepoRecord.objects.start_run(

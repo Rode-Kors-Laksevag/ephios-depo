@@ -5,7 +5,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from ephios_depo.models import DepoItem, DepoRecord, DepoRecordQuerySet
-from ephios_resourcekits.models import Equipment, EquipmentLocation
+from ephios_depo.models import Equipment, EquipmentLocation
 from ephios_vehicles.models import DriveType, VehicleBooking
 from tests.conftest import DrivingTestCase
 from tests.conftest import CheckoutTestCase, checkouts, checkouts_of, runs

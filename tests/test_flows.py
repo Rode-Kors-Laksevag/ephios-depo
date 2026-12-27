@@ -3,7 +3,7 @@ from django.urls import reverse
 from dynamic_preferences.registries import global_preferences_registry
 
 from ephios_depo.models import DepoRecord
-from ephios_resourcekits.models import Equipment
+from ephios_depo.models import Equipment
 from ephios_vehicles.models import DriveType, VehicleBooking
 from tests.conftest import LOCAL_PLUGINS, DrivingTestCase, only
 
@@ -36,7 +36,7 @@ class PackingFlowTests(DrivingTestCase):
         )
         picking = self.client.get("/packing-lists/")
         self.assertContains(picking, 'name="plans"')
-        self.assertNotContains(picking, reverse("resourcekits:equipmentlist_create"))
+        self.assertNotContains(picking, reverse("depo:equipmentlist_create"))
         self.assertRedirects(
             self.client.post("/packing-lists/", {"plans": [self.plan.pk]}),
             "/packing-lists/booking/",
@@ -53,7 +53,7 @@ class PackingFlowTests(DrivingTestCase):
             reverse("vehicles:vehicle_list"),
             fetch_redirect_response=False,
         )
-        checkout = DepoRecord.objects.get(drive=drive)
+        checkout = DepoRecord.objects.get(drive_id=drive.pk)
         self.assertEqual(DepoRecord.objects.packed_ids(drive), {self.equipment.pk})
         self.assertEqual((self.shelf(), self.owned()), (4, 5))
         self.assertEqual(self.end(mileage=1050, fuel=70).status_code, 302)
@@ -123,5 +123,5 @@ class PackingFlowTests(DrivingTestCase):
         with only(*WITHOUT_DEPO):
             self.assertEqual(self.owned(), 5)
             self.assertEqual(
-                self.client.get(reverse("resourcekits:equipment_list")).status_code, 200
+                self.client.get(reverse("depo:equipment_list")).status_code, 200
             )

@@ -11,9 +11,8 @@ class PluginApp(PluginConfig):
         name = _("Depo Control")
         author = "Laksevåg Røde Kors"
         description = _(
-            "This plugin adds inventory control, equipment check-out/check-in, "
-            "orders, and maintenance scheduling, and integrates with the deviations "
-            "plugin when both are activated."
+            "Equipment inventory, storage locations, packing lists, depot control, "
+            "check-out/check-in, order requests, maintenance scheduling, and work orders."
         )
 
     def ready(self):

@@ -9,16 +9,16 @@ from django.utils import timezone
 from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
-from ephios_depo.models import DepoRecord, WorkOrder
-from ephios_resourcekits import repeats
-from ephios_resourcekits.models import Equipment, EquipmentLocation, MaintenancePlan
+from ephios_depo import repeats
+from ephios_depo.models import DepoRecord, MaintenancePlan, WorkOrder
+from ephios_depo.models import Equipment, EquipmentLocation
 from tests.conftest import weekly
 
 
 class WorkOrderFlowTests(TestCase):
     def setUp(self):
         self.user = UserProfile.objects.create(email="work-orders@example.test")
-        for permission in ("depo.manage_equipment", "resourcekits.view_equipment"):
+        for permission in ("depo.manage_equipment", "depo.view_equipment"):
             assign_perm(permission, self.user)
         self.client.force_login(self.user)
         location = EquipmentLocation.objects.create(name="B-18")
@@ -114,7 +114,7 @@ class WorkOrderFlowTests(TestCase):
     def test_someone_elses_work_order_names_its_holder_and_offers_no_start(self):
         order = self.open_order(self.plans[0])
         holder = UserProfile.objects.create(email="kari@example.test", display_name="Kari Holder")
-        for permission in ("depo.manage_equipment", "resourcekits.view_equipment"):
+        for permission in ("depo.manage_equipment", "depo.view_equipment"):
             assign_perm(permission, holder)
         self.client.force_login(holder)
         self.start(self.plans[0])
@@ -158,7 +158,7 @@ class WorkOrderFlowTests(TestCase):
         self.assertEqual(DepoRecord.objects.filter(completed_at=None).count(), 2)
 
     def test_a_job_in_progress_cannot_be_removed(self):
-        assign_perm("resourcekits.change_equipment", self.user)
+        assign_perm("depo.change_equipment", self.user)
         order = self.open_order(self.plans[0])
         self.start(self.plans[0])
         remove = reverse("depo:maintenance_remove", args=[self.plans[0].pk])
@@ -199,7 +199,7 @@ class WorkOrderFlowTests(TestCase):
         self.assertEqual(self.plans[0].work_orders.count(), 1)
 
     def test_a_one_off_job_added_today_keeps_its_date(self):
-        assign_perm("resourcekits.change_equipment", self.user)
+        assign_perm("depo.change_equipment", self.user)
         piece = Equipment.objects.create(
             title="Stretcher", location=self.plans[0].equipment.location
         )
@@ -241,7 +241,7 @@ class WorkOrderFlowTests(TestCase):
         return order
 
     def test_history_and_the_equipment_tab_open_the_work_order(self):
-        assign_perm("resourcekits.view_equipment", self.user)
+        assign_perm("depo.view_equipment", self.user)
         order = self.complete(self.plans[0])
         document = reverse("depo:work_order", args=[order.pk])
         self.assertContains(self.client.get(reverse("depo:history")), document)

@@ -4,6 +4,6 @@
     {% translate "No open deviations." as nothing_here %}
     <div class="col-12 mb-3">
         {% include "deviations/fragments/type_colors.html" %}
-        {% include "vehicles/fragments/booking_list.html" with icon="exclamation-circle" rows=deviations items_template="deviations/fragments/row.html" %}
+        {% include "depo/fragments/section_list.html" with icon="exclamation-circle" rows=deviations items_template="deviations/fragments/row.html" %}
     </div>
 {% endif %}

@@ -8,8 +8,8 @@ from django.utils.formats import date_format
 from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
-from ephios_depo.models import DepoRecord
-from ephios_resourcekits.models import Equipment, EquipmentLocation, MaintenancePlan
+from ephios_depo.models import DepoRecord, MaintenancePlan
+from ephios_depo.models import Equipment, EquipmentLocation
 from tests.conftest import LOCAL_PLUGINS, only
 from tests.conftest import set_schedule, url_pk, weekly, weekly_until
 
@@ -17,7 +17,7 @@ from tests.conftest import set_schedule, url_pk, weekly, weekly_until
 class MaintenanceDisplayTests(TestCase):
     def setUp(self):
         self.user = UserProfile.objects.create(email="maintenance-reader@example.test")
-        for permission in ("depo.manage_equipment", "resourcekits.view_equipment"):
+        for permission in ("depo.manage_equipment", "depo.view_equipment"):
             assign_perm(permission, self.user)
         self.client.force_login(self.user)
         dates = weekly(date(2026, 10, 1))
@@ -38,7 +38,7 @@ class MaintenanceDisplayTests(TestCase):
                 )
             },
         )
-        self.detail = reverse("resourcekits:equipment_detail", args=[self.equipment.pk])
+        self.detail = reverse("depo:equipment_detail", args=[self.equipment.pk])
 
     def start_maintenance(self):
         return DepoRecord.objects.start_run(
@@ -56,7 +56,7 @@ class MaintenanceDisplayTests(TestCase):
         self.assertNotContains(page, f'name="{self.equipment.pk}-maintenance_title"')
 
     def test_task_is_readable_without_permission_to_edit_on_detail_and_execution(self):
-        self.assertFalse(self.user.has_perm("resourcekits.change_equipment"))
+        self.assertFalse(self.user.has_perm("depo.change_equipment"))
         work_order = self.equipment.work_orders.get(record=None)
         page = self.client.get(reverse("depo:work_order", args=[work_order.pk]))
         self.assertContains(page, "Replace the battery")
@@ -111,6 +111,6 @@ class MaintenanceDisplayTests(TestCase):
 
     def test_equipment_view_alone_does_not_expose_depo_instructions(self):
         viewer = UserProfile.objects.create(email="equipment-only@example.test")
-        assign_perm("resourcekits.view_equipment", viewer)
+        assign_perm("depo.view_equipment", viewer)
         self.client.force_login(viewer)
         self.assertNotContains(self.client.get(self.detail), "Replace the battery")

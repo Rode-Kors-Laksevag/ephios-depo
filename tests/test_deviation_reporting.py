@@ -20,7 +20,7 @@ from ephios_depo.notifications import EquipmentShortfallNotification
 from ephios_depo.signals import report_vehicles
 from ephios_deviations.models import Deviation, DeviationType
 from ephios_deviations.notifications import NewDeviationNotification
-from ephios_resourcekits.models import Equipment
+from ephios_depo.models import Equipment
 from ephios_vehicles.models import Vehicle, VehicleTracker
 from tests.conftest import LOCAL_PLUGINS, only
 from tests.conftest import CheckoutTestCase, EquipmentOrderTestCase, missing, url_pk

@@ -11,7 +11,7 @@ from ephios.modellogging.models import LogEntry
 from ephios_depo.models import DepoRecord
 from ephios_depo.notifications import EquipmentShortfallNotification
 from ephios_deviations.models import Deviation
-from ephios_resourcekits.models import (
+from ephios_depo.models import (
     Equipment,
     EquipmentContent,
     EquipmentList,
@@ -84,7 +84,7 @@ class CheckoutByHandTests(CheckoutTestCase):
         )
         DepoRecord.objects.set_packed(drive, [self.stretcher.pk])
         self.client.post(reverse("depo:checkout_booking_packing"), {"packed": [self.bag.pk]})
-        self.assertEqual(checkouts().get(drive=None).items.get().equipment, self.bag)
+        self.assertEqual(checkouts().get(drive_id=None).items.get().equipment, self.bag)
 
     def test_a_checkout_the_shelf_covers_reports_no_deviation(self):
         self.by_hand(self.bag)
@@ -226,7 +226,7 @@ class CheckoutByHandTests(CheckoutTestCase):
             reverse("depo:checkout_start"), {"purpose": "other", "other_purpose": "Kurs"}
         )
         lists = self.client.get(reverse("depo:checkout_packing_list"))
-        self.assertTemplateUsed(lists, "resourcekits/equipmentlist_list.html")
+        self.assertTemplateUsed(lists, "depo/equipmentlist_list.html")
         self.assertContains(lists, 'name="plans"')
         self.assertContains(lists, f'href="{reverse("depo:checkout_start")}">Back</a>')
         self.client.post(reverse("depo:checkout_packing_list"), {"plans": [plan.pk]})
@@ -281,7 +281,7 @@ class DriveCheckoutTests(CheckoutTestCase):
         )
         DepoRecord.objects.set_packed(drive, [self.bag.pk])
         drive.end()
-        checkout = drive.depo_records.active().first()
+        checkout = DepoRecord.objects.active().filter(drive_id=drive.pk).first()
         self.assertEqual(checkout.drive, drive)
         self.assertIsNone(VehicleBooking.objects.drive_of(self.user))
         self.assertFalse(VehicleBooking.objects.unfinished().filter(vehicle=self.vehicle).exists())
@@ -297,7 +297,7 @@ class DriveCheckoutTests(CheckoutTestCase):
             self.user, self.vehicle, drive_type=DriveType.objects.sar_drive_type()
         )
         drive.end()
-        self.assertIsNone(drive.depo_records.active().first())
+        self.assertIsNone(DepoRecord.objects.active().filter(drive_id=drive.pk).first())
         self.assertFalse(checkouts().exists())
 
     def test_the_equipment_of_a_running_drive_cannot_be_checked_in_yet(self):

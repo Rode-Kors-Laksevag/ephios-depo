@@ -16,28 +16,33 @@ from django.utils.translation import gettext_lazy as _
 from django.views.generic import FormView, TemplateView, UpdateView
 
 from ephios.extra.mixins import CustomPermissionRequiredMixin, PluginFormMixin
-from ephios_depo.integrations import get_deviation_model
 from ephios_depo.dynamic_preferences_registry import (
     DepotDeviationType,
     VehicleDeviationType,
 )
 from ephios_depo.forms import ControlOrderForm, ControlStartForm
+from ephios_depo.integrations import (
+    get_deviation_model,
+    get_vehicle_model,
+    has_vehicles,
+    vehicle_content_type_id,
+)
 from ephios_depo.models import (
     DepoItem,
     DepoRecord,
+    Equipment,
+    MaintenancePlan,
     WorkOrder,
     by_shelf,
+    hydrate_workorder_vehicles,
     log_run,
     next_maintenance,
     reports_deviations,
     run_plans,
-    vehicle_content_type,
     vehicle_plans_q,
 )
+from ephios_depo.views.equipmentlist import posted_ids
 from ephios_depo.views.overview import back_url
-from ephios_resourcekits.models import Equipment, MaintenancePlan
-from ephios_resourcekits.views.equipmentlist import posted_ids
-from ephios_vehicles.models import Vehicle
 
 COMPLETE_LABELS = {
     DepoRecord.Flow.CONTROL: _("Complete control"),
@@ -47,14 +52,12 @@ COMPLETE_LABELS = {
 
 
 def needs_summary(run, pieces):
-    """Findings and deviations are reviewed on a summary page before the run completes."""
     return (reports_deviations() and run.deviation_links.exists()) or any(
         p.finding for p in pieces
     )
 
 
 def complete_run(request, flow, pk):
-    """Complete the run and go on, or back to it with the reason it could not be completed."""
     try:
         with transaction.atomic():
             open_run(request, flow, pk, lock=True).complete(request.user)
@@ -76,7 +79,6 @@ def complete_run(request, flow, pk):
 
 
 def posted_date(value):
-    """The date a date input sent, or None when it sent none or no valid one."""
     try:
         return parse_date(value or "")
     except ValueError:
@@ -84,7 +86,6 @@ def posted_date(value):
 
 
 def open_run(request, flow, pk, *, lock=False):
-    """The user's own open run of this flow with this id, locked for a change."""
     runs = DepoRecord.objects.open_for(request.user, flow)
     if lock:
         runs = runs.select_for_update(of=("self",))
@@ -94,8 +95,6 @@ def open_run(request, flow, pk, *, lock=False):
 
 
 def work_order_page(view):
-    """A maintenance page the user's open run does not hold opens its work order instead."""
-
     def page(request, pk, **kwargs):
         try:
             return view(request, pk=pk, **kwargs)
@@ -106,8 +105,6 @@ def work_order_page(view):
 
 
 class ControlStartView(CustomPermissionRequiredMixin, FormView):
-    """A check in and a maintenance run on pages of their own, apart from a Depo Control; the urls pass the flow."""
-
     flow = DepoRecord.Flow.CONTROL
     permission_required = "depo.manage_equipment"
     form_class = ControlStartForm
@@ -115,7 +112,6 @@ class ControlStartView(CustomPermissionRequiredMixin, FormView):
 
     @cached_property
     def checkout_ids(self):
-        """A running drive still holds its equipment, so only a checkout with no drive or an ended one comes back."""
         sent = (
             DepoRecord.objects
             .active()
@@ -134,28 +130,30 @@ class ControlStartView(CustomPermissionRequiredMixin, FormView):
 
     @cached_property
     def selection(self):
-        """(equipment_ids, vehicle_ids) sent by the board or maintenance page; both empty opens all."""
         returning = DepoItem.objects.out().filter(record__in=self.checkout_ids)
         planned = list(
             MaintenancePlan.objects.filter(pk__in=self.plan_ids).values_list(
                 "equipment_id", "target_content_type_id", "target_object_id"
             )
         )
-        vct_id = vehicle_content_type().pk
+        vct_id = vehicle_content_type_id()
         return (
             {
                 *returning.values_list("equipment_id", flat=True),
                 *self.piece_ids,
                 *(eq for eq, __, __ in planned if eq),
             },
-            {obj_id for __, ct_id, obj_id in planned if ct_id == vct_id and obj_id},
+            {
+                obj_id
+                for __, ct_id, obj_id in planned
+                if vct_id is not None and ct_id == vct_id and obj_id
+            },
         )
 
     @cached_property
     def equipment(self):
         pieces = Equipment.objects.viewable_by(self.request.user).with_related()
         if self.flow == DepoRecord.Flow.MAINTENANCE:
-            # A piece is due when one of its plans is; the page shows the earliest date.
             pieces = pieces.filter(maintenance_plans__enabled=True).annotate(
                 next_due=Min("maintenance_plans__next_due"),
                 enabled=Value(True),
@@ -164,8 +162,10 @@ class ControlStartView(CustomPermissionRequiredMixin, FormView):
 
     @cached_property
     def vehicles(self):
-        """The vehicles with scheduled maintenance: those of the ticked plans, or all."""
-        if self.flow != DepoRecord.Flow.MAINTENANCE:
+        if self.flow != DepoRecord.Flow.MAINTENANCE or not has_vehicles():
+            return []
+        Vehicle = get_vehicle_model()
+        if Vehicle is None:
             return []
         due_by_vehicle = dict(
             MaintenancePlan.objects
@@ -223,13 +223,17 @@ class ControlStartView(CustomPermissionRequiredMixin, FormView):
             kwargs.pop("data", None)
             kwargs.pop("files", None)
         else:
-            # Ticked pieces the page no longer offers, e.g. checked in meanwhile, are left out.
             posted, kwargs["data"] = kwargs["data"], {}
             for name, offered in (("pieces", self.equipment), ("vehicles", self.vehicles)):
                 known = {str(piece.pk) for piece in offered}
                 kwargs["data"][name] = [pk for pk in posted.getlist(name) if pk in known]
         pieces = Equipment.objects.filter(pk__in=[piece.pk for piece in self.equipment])
-        vehicles = Vehicle.objects.filter(pk__in=[vehicle.pk for vehicle in self.vehicles])
+        Vehicle = get_vehicle_model() if has_vehicles() else None
+        vehicles = (
+            Vehicle.objects.filter(pk__in=[vehicle.pk for vehicle in self.vehicles])
+            if Vehicle is not None
+            else None
+        )
         return {**kwargs, "pieces": pieces, "vehicles": vehicles}
 
     def get_context_data(self, **kwargs):
@@ -253,20 +257,21 @@ class ControlStartView(CustomPermissionRequiredMixin, FormView):
 
     def form_valid(self, form):
         if self.flow == DepoRecord.Flow.MAINTENANCE:
-            pieces, vehicles = form.cleaned_data["pieces"], form.cleaned_data["vehicles"]
+            pieces = form.cleaned_data["pieces"]
+            vehicles = form.cleaned_data["vehicles"] or ()
             match = Q(equipment__in=pieces)
             if vehicles:
                 match |= vehicle_plans_q(vehicles)
-            ticked = MaintenancePlan.objects.filter(
-                match,
-                pk__in=self.plan_ids,
-                enabled=True,
-            )
+            ticked = MaintenancePlan.objects.filter(match, pk__in=self.plan_ids, enabled=True)
             plans = {*ticked, *run_plans(pieces, self.plan_ids, vehicles).values()}
             orders = WorkOrder.objects.open().filter(plan__in=plans)
             with transaction.atomic():
-                waiting = orders.filter(record__user=None).select_for_update(of=("self",))
-                for order in waiting.select_related("equipment", "vehicle"):
+                waiting = hydrate_workorder_vehicles(
+                    orders.filter(record__user=None)
+                    .select_for_update(of=("self",))
+                    .select_related("equipment")
+                )
+                for order in waiting:
                     DepoRecord.objects.start_run(
                         self.request.user,
                         self.flow,
@@ -274,14 +279,12 @@ class ControlStartView(CustomPermissionRequiredMixin, FormView):
                         plans=[order.plan_id],
                         vehicle=order.vehicle,
                     )
-            # Several of yours are worked one after another; the first one opens.
             mine = [
                 order.pk for order in orders.filter(record__user=self.request.user).order_by("pk")
             ]
             self.request.session["maintenance_set"] = mine if len(mine) > 1 else []
             if mine:
                 return redirect(f"{self.flow.route}control", mine[0])
-            # None of them is yours: the first ticked one shows who holds it.
             if first := orders.first():
                 return redirect("depo:work_order", first.pk)
             return redirect(back_url(self.request.user, self.flow))
@@ -301,7 +304,7 @@ class ControlStartView(CustomPermissionRequiredMixin, FormView):
 
 class RunViewMixin(CustomPermissionRequiredMixin):
     flow = DepoRecord.Flow.CONTROL
-    permission_required = ("depo.manage_equipment", "resourcekits.view_equipment")
+    permission_required = ("depo.manage_equipment", "depo.view_equipment")
     confirm_param = "remove"
     confirm_template = None
 
@@ -442,11 +445,18 @@ class ControlDeviationView(RunPieceMixin, PluginFormMixin, UpdateView):
 
     @cached_property
     def about(self):
-        """What the deviation is on: the vehicle of a vehicle's maintenance, else the piece."""
         if self.run.on_vehicle:
+            Vehicle = get_vehicle_model()
+            if Vehicle is None:
+                raise Http404
             vehicles = Vehicle.objects.filter(pk=self.run.vehicle_id)
             return {"vehicle": get_object_or_404(vehicles, pk=self.kwargs["equipment"])}
         return {"equipment": self.piece}
+
+    def _link_filter(self):
+        if "vehicle" in self.about:
+            return {"vehicle_id": self.about["vehicle"].pk}
+        return {"equipment": self.about["equipment"]}
 
     @property
     def subject(self):
@@ -459,7 +469,7 @@ class ControlDeviationView(RunPieceMixin, PluginFormMixin, UpdateView):
 
     def get_object(self, queryset=None):
         Deviation = get_deviation_model()
-        dev_ids = self.run.deviation_links.filter(**self.about).values_list(
+        dev_ids = self.run.deviation_links.filter(**self._link_filter()).values_list(
             "deviation_id", flat=True
         )
         existing = Deviation.objects.filter(
@@ -475,11 +485,11 @@ class ControlDeviationView(RunPieceMixin, PluginFormMixin, UpdateView):
     def get_form(self, form_class=None):
         form = super().get_form(form_class)
         if self.run.on_vehicle:
-            # The deviation is on the vehicle, so it names no piece and no packing list.
+            Vehicle = get_vehicle_model()
             for name in ("equipment", "packing_plan"):
                 form.fields.pop(name, None)
                 form._companion_fields.pop(name, None)
-            if "vehicle" in form.fields:
+            if "vehicle" in form.fields and Vehicle is not None:
                 form.fields["vehicle"].queryset = Vehicle.objects.filter(pk=self.run.vehicle_id)
                 form.fields["vehicle"].disabled = True
         else:
@@ -495,7 +505,7 @@ class ControlDeviationView(RunPieceMixin, PluginFormMixin, UpdateView):
         if "remove" in request.POST:
             Deviation = get_deviation_model()
             dev_ids = list(
-                self.run.deviation_links.filter(**self.about).values_list(
+                self.run.deviation_links.filter(**self._link_filter()).values_list(
                     "deviation_id", flat=True
                 )
             )

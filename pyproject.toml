@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "ephios-depo"
 version = "0.1.0"
-description = "Depot inventory control, check-out/check-in, equipment orders, maintenance scheduling, and work orders plugin for ephios"
+description = "Standalone depot plugin for ephios: equipment inventory, storage locations, packing lists, check-out/check-in, depot control, order requests, maintenance scheduling, and work orders"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -15,8 +15,6 @@ authors = [
 requires-python = ">=3.11"
 dependencies = [
     "ephios>=0.27",
-    "ephios-resourcekits>=0.1.0",
-    "ephios-vehicles>=0.1.0",
 ]
 classifiers = [
     "Environment :: Web Environment",
@@ -31,9 +29,6 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-deviations = [
-    "ephios-deviations>=0.1.0",
-]
 dev = [
     "pytest",
     "pytest-django",

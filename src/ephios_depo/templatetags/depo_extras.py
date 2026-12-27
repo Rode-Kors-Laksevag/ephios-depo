@@ -3,7 +3,7 @@ from django.utils import timezone
 from django.utils.html import format_html_join
 from django.utils.translation import gettext, ngettext
 
-from ephios_resourcekits.repeats import describe_text
+from ephios_depo.repeats import describe_text
 
 register = template.Library()
 register.filter(describe_text)

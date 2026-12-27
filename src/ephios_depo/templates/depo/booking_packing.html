@@ -8,14 +8,16 @@
 {% block heading %}{% translate "Check out equipment" %}{% endblock %}
 
 {% block header_extra %}
-    <div class="card-text text-body-secondary text-break">
-        {% translate "Packing lists" %}:
-        {% for plan in plans|slice:":-1" %}
-            {{ plan.name }}{% if not forloop.last %}, {% endif %}
-        {% empty %}
-            {% translate "No packing plans chosen." %}
-        {% endfor %}
-    </div>
+    {% if show_packing_plans_header %}
+        <div class="card-text text-body-secondary text-break">
+            {% translate "Packing lists" %}:
+            {% for plan in plans|slice:":-1" %}
+                {{ plan.name }}{% if not forloop.last %}, {% endif %}
+            {% empty %}
+                {% translate "No packing plans chosen." %}
+            {% endfor %}
+        </div>
+    {% endif %}
 {% endblock %}
 
 {% block page %}
@@ -23,7 +25,7 @@
         {% csrf_token %}
         {% for plan in plans %}
             {% if forloop.last %}
-                <details class="mt-4 mb-3">
+                <details class="mt-4 mb-3"{% if plans|length == 1 %} open{% endif %}>
                     <summary class="h4 mb-3">{{ plan.name }}</summary>
             {% else %}
                 <h2 class="h4 mt-4">{{ plan.name }}</h2>

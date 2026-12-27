@@ -14,7 +14,6 @@ from django.views.generic import DetailView, FormView, ListView, TemplateView, U
 
 from ephios.extra.csp import csp_allow_unsafe_eval
 from ephios.extra.mixins import CustomPermissionRequiredMixin
-from ephios_depo.integrations import get_deviation_model
 from ephios_depo.forms import (
     CheckoutForm,
     ControlHistoryFilterForm,
@@ -22,24 +21,31 @@ from ephios_depo.forms import (
     MaintenanceSettingsForm,
     ScheduleFilterForm,
 )
+from ephios_depo.integrations import (
+    get_deviation_model,
+    get_vehicle_model,
+    has_vehicles,
+    vehicle_content_type,
+)
 from ephios_depo.models import (
     CHECKOUT_SESSION_KEY,
     DepoDeviationLink,
     DepoOrder,
     DepoRecord,
+    Equipment,
+    MaintenancePlan,
     WorkOrder,
     change_schedule,
+    hydrate_vehicle_refs,
+    hydrate_workorder_vehicles,
     open_deviations_for,
     plans_by_shelf,
     reports_deviations,
     tone,
-    vehicle_content_type,
     vehicle_plans_q,
 )
 from ephios_depo.notifications import VEHICLE_MAINTENANCE_PERMISSIONS
-from ephios_resourcekits.models import Equipment, MaintenancePlan
-from ephios_resourcekits.views.equipmentlist import posted_ids
-from ephios_vehicles.models import Vehicle
+from ephios_depo.views.equipmentlist import posted_ids
 
 
 class HistoryListView(CustomPermissionRequiredMixin, ListView):
@@ -52,7 +58,6 @@ class HistoryListView(CustomPermissionRequiredMixin, ListView):
         return ControlHistoryFilterForm(self.request.GET or None)
 
     def get_queryset(self):
-        """Every check out and every completed run, newest first; a check out dates from its start."""
         user = self.request.user
         records = (
             DepoRecord.objects
@@ -67,8 +72,7 @@ class HistoryListView(CustomPermissionRequiredMixin, ListView):
             .with_counts()
             .prefetch_related(
                 "items__equipment__location",
-                "items__returns__record__drive__vehicle",
-                "items__returns__record__vehicle",
+                "items__returns__record",
                 "deviation_links",
                 "work_orders",
             )
@@ -78,16 +82,23 @@ class HistoryListView(CustomPermissionRequiredMixin, ListView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(filter_form=self.filter_form, **kwargs)
+        records = list(context["records"])
+        context["records"] = records
+        returned_records = [
+            item.returns.record
+            for rec in records
+            for item in rec.items.all()
+            if item.returns_id and item.returns.record is not None
+        ]
+        hydrate_vehicle_refs([*records, *returned_records])
         show_deviations = reports_deviations()
-        for record in context["records"]:
-            # A maintenance lists each work order it closed, marked by that piece's deviation and order.
+        for record in records:
             links = list(record.deviation_links.all()) if show_deviations else []
             reported = {link.equipment_id for link in links if link.equipment_id}
             ordered = {str(row["id"]) for row in record.order_items}
             record.work_order_rows = [
                 (
                     order,
-                    # Every deviation of a vehicle's maintenance is on that vehicle.
                     bool(links) if order.vehicle_id else order.equipment_id in reported,
                     str(order.equipment_id) in ordered,
                 )
@@ -97,7 +108,6 @@ class HistoryListView(CustomPermissionRequiredMixin, ListView):
 
 
 def record_results(record, user):
-    """Each piece a completed run checked, as its card shows it, and the run's deviations and orders."""
     links = list(record.deviation_links.all()) if reports_deviations() else []
     dev_by_id = {}
     if links and (linked := record.linked_deviations()) is not None:
@@ -118,6 +128,7 @@ def record_results(record, user):
     orders = list(record.orders.viewable_by(user))
     ordered_ids = {str(item["id"]) for item in record.order_items}
     checked = []
+    vehicle_icon = record.vehicle.icon if (record.on_vehicle and record.vehicle) else "box"
     for result in record.results.values():
         piece_id = str(result["id"])
         lines = [
@@ -130,7 +141,7 @@ def record_results(record, user):
         checked.append({
             **result,
             "pk": piece_id,
-            "icon": record.vehicle.icon if record.on_vehicle else "box",
+            "icon": vehicle_icon,
             "contents": [] if result.get("maintenance") else lines,
             "note": note,
             "tone": tone(result.get("ok"), ordered, reported, result.get("finding")),
@@ -145,7 +156,6 @@ def record_results(record, user):
 
 
 def work_order_result(order, user):
-    """The completed result card for one work order, or None if still open."""
     if not (order.record and order.record.completed_at):
         return None
     checked, __ = record_results(order.record, user)
@@ -171,7 +181,6 @@ class HistoryDetailView(CustomPermissionRequiredMixin, DetailView):
 
 
 def ordered_equipment():
-    """The pieces an order still waits for."""
     waiting = DepoOrder.objects.filter(
         status__in=[DepoOrder.Status.REQUESTED, DepoOrder.Status.APPROVED]
     )
@@ -179,15 +188,17 @@ def ordered_equipment():
 
 
 def scheduled_plans(user, *, change=False):
-    """The scheduled plans of the equipment and vehicles the user may view or change."""
     equipment = (
         Equipment.objects.changeable_by(user) if change else Equipment.objects.viewable_by(user)
     )
-    vehicle_perm = "vehicles.change_vehicle" if change else "vehicles.view_vehicle"
-    vehicles = Vehicle.objects.permitted(user, vehicle_perm)
+    match = Q(equipment__in=equipment)
+    if has_vehicles() and (Vehicle := get_vehicle_model()) is not None:
+        vehicle_perm = "vehicles.change_vehicle" if change else "vehicles.view_vehicle"
+        vehicles = Vehicle.objects.permitted(user, vehicle_perm)
+        match |= vehicle_plans_q(vehicles)
     return (
         MaintenancePlan.objects
-        .filter(Q(equipment__in=equipment) | vehicle_plans_q(vehicles), enabled=True)
+        .filter(match, enabled=True)
         .select_related("equipment__location")
         .prefetch_related("target")
     )
@@ -218,15 +229,14 @@ class ScheduleView(CustomPermissionRequiredMixin, TemplateView):
                 equipment_id=OuterRef("equipment_id"),
                 deviation_id__in=visible_open.values("pk"),
             )
-            via_veh = DepoDeviationLink.objects.filter(
-                vehicle_id=OuterRef("target_object_id"),
-                deviation_id__in=visible_open.values("pk"),
-            )
-            plans = plans.annotate(
-                has_deviation=Exists(direct)
-                | Exists(via_eq)
-                | (Q(target_content_type=veh_ct) & Exists(via_veh))
-            )
+            has_dev = Exists(direct) | Exists(via_eq)
+            if veh_ct is not None:
+                via_veh = DepoDeviationLink.objects.filter(
+                    vehicle_id=OuterRef("target_object_id"),
+                    deviation_id__in=visible_open.values("pk"),
+                )
+                has_dev |= Q(target_content_type=veh_ct) & Exists(via_veh)
+            plans = plans.annotate(has_deviation=has_dev)
         else:
             plans = plans.annotate(has_deviation=Value(False, output_field=BooleanField()))
         plans = filter_form.filter_equipment(plans)
@@ -243,23 +253,23 @@ class ScheduleView(CustomPermissionRequiredMixin, TemplateView):
 
 class WorkOrderDetailView(CustomPermissionRequiredMixin, DetailView):
     flow = DepoRecord.Flow.MAINTENANCE
-    permission_required = ("depo.manage_equipment", "resourcekits.view_equipment")
+    permission_required = ("depo.manage_equipment", "depo.view_equipment")
     accept_object_perms = False
-    queryset = WorkOrder.objects.select_related("equipment__location", "vehicle", "record", "plan")
+    queryset = WorkOrder.objects.select_related("equipment__location", "record", "plan")
     context_object_name = "work_order"
 
     def get_context_data(self, **kwargs):
+        hydrate_workorder_vehicles([self.object])
         changeable = self.request.user.has_perm(
-            "vehicles.change_vehicle" if self.object.vehicle_id else "resourcekits.change_equipment"
+            "vehicles.change_vehicle" if self.object.vehicle_id else "depo.change_equipment"
         )
         closed_by = self.object.record
         done = closed_by and closed_by.completed_at
-        # Open, or held by you or by a deleted account, it can be started or continued here.
         startable = not done and (
             not closed_by or closed_by.user_id in (None, self.request.user.pk)
         )
         piece = self.object.subject
-        if self.object.plan:
+        if self.object.plan and piece is not None:
             piece.maintenance = MaintenanceSettingsForm(instance=self.object.plan).snapshot
         return super().get_context_data(
             changeable=changeable,
@@ -271,10 +281,8 @@ class WorkOrderDetailView(CustomPermissionRequiredMixin, DetailView):
 
 
 class MaintenanceDoneView(CustomPermissionRequiredMixin, TemplateView):
-    """The work orders ticked together, each as its completed card."""
-
     flow = DepoRecord.Flow.MAINTENANCE
-    permission_required = ("depo.manage_equipment", "resourcekits.view_equipment")
+    permission_required = ("depo.manage_equipment", "depo.view_equipment")
     template_name = "depo/maintenance_done.html"
 
     def get_context_data(self, **kwargs):
@@ -292,7 +300,7 @@ class MaintenanceDoneView(CustomPermissionRequiredMixin, TemplateView):
 
 
 class EquipmentMaintenanceView(CustomPermissionRequiredMixin, DetailView):
-    permission_required = ("resourcekits.view_equipment", "depo.manage_equipment")
+    permission_required = ("depo.view_equipment", "depo.manage_equipment")
     accept_object_perms = False
     queryset = Equipment.objects.with_related()
     template_name = "depo/equipment_maintenance.html"
@@ -317,8 +325,6 @@ class EquipmentMaintenanceView(CustomPermissionRequiredMixin, DetailView):
 
 
 class CheckoutStartView(CustomPermissionRequiredMixin, FormView):
-    """The reason for a checkout. The equipment is picked on the same pages a SAR drive uses."""
-
     permission_required = "depo.manage_equipment"
     form_class = CheckoutForm
     template_name = "depo/checkout_form.html"
@@ -335,18 +341,21 @@ class CheckoutStartView(CustomPermissionRequiredMixin, FormView):
 
 @csp_allow_unsafe_eval
 class MaintenanceAddView(CustomPermissionRequiredMixin, FormView):
-    permission_required = ("depo.manage_equipment", "resourcekits.change_equipment")
-    template_name = "depo/equipment_form.html"
+    permission_required = ("depo.manage_equipment", "depo.change_equipment")
+    template_name = "depo/maintenance_form.html"
 
     @cached_property
     def vehicle(self):
-        """The vehicle whose page sent here to add a maintenance to it."""
-        if "vehicle" not in self.request.GET:
+        if "vehicle" not in self.request.GET or not has_vehicles():
+            return None
+        Vehicle = get_vehicle_model()
+        if Vehicle is None:
             return None
         return get_object_or_404(Vehicle, pk__in=posted_ids(self.request.GET, "vehicle")[:1])
 
     def get_required_permissions(self, request=None):
-        if "vehicle" in self.request.GET:
+        req = request or self.request
+        if "vehicle" in req.GET and has_vehicles():
             return VEHICLE_MAINTENANCE_PERMISSIONS
         return super().get_required_permissions(request)
 
@@ -389,7 +398,7 @@ class MaintenanceSettingsView(CustomPermissionRequiredMixin, UpdateView):
     permission_required = "depo.manage_equipment"
     accept_object_perms = False
     form_class = MaintenanceSettingsForm
-    template_name = "depo/equipment_form.html"
+    template_name = "depo/maintenance_form.html"
     success_url = reverse_lazy("depo:schedule")
     context_object_name = "equipment"
 
@@ -407,7 +416,7 @@ class MaintenanceSettingsView(CustomPermissionRequiredMixin, UpdateView):
 class MaintenanceRemoveView(CustomPermissionRequiredMixin, DetailView):
     permission_required = "depo.manage_equipment"
     accept_object_perms = False
-    template_name = "depo/equipment_confirm_remove.html"
+    template_name = "depo/maintenance_confirm_remove.html"
     success_url = reverse_lazy("depo:schedule")
     context_object_name = "equipment"
     get_queryset = MaintenanceSettingsView.get_queryset

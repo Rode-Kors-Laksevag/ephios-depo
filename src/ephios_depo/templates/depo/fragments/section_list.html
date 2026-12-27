@@ -1,0 +1,12 @@
+<section class="card h-100" aria-label="{{ heading }}">
+    <div class="card-body pb-0 flex-grow-0">
+        <h2 class="h5 card-title fw-bold"><span class="fas fa-{{ icon }}" aria-hidden="true"></span> {{ heading }}</h2>
+    </div>
+    <ul class="list-group list-group-flush">
+        {{ extra }}
+        {% if items_template %}
+            {% include items_template %}
+        {% endif %}
+        {% if not rows and not extra %}<div class="mb-3"><h5 class="mt-5 text-center">{{ nothing_here }}</h5></div>{% endif %}
+    </ul>
+</section>

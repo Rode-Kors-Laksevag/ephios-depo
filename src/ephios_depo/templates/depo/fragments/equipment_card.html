@@ -7,7 +7,7 @@
                 <span class="fas fa-{{ piece.icon|default:"box" }} fa-lg" aria-hidden="true"></span>
             </div>
             <div class="lh-1 ms-2 flex-grow-1">
-                <span class="fw-bold fs-3 text-break">{{ piece.location }} {{ piece_title }}</span>
+                <span class="fw-bold fs-3 text-break">{% if piece.location %}{{ piece.location }} {% endif %}{{ piece_title }}</span>
                 {% if status or status_template or piece.maintenance %}
                     <br/><small class="fw-bold">{% if status_template %}{% include status_template %}{% elif status %}<span class="badge rounded-pill text-bg-{{ status_style|default:"secondary" }}">{{ status }}</span>{% endif %}
                         {% if piece.maintenance %}<span class="badge rounded-pill text-bg-secondary">{{ piece.maintenance.maintenance_repeats|describe_text|default:_("Does not repeat") }}</span>{% endif %}</small>
@@ -26,7 +26,7 @@
                 <div class="text-break">{{ piece.maintenance.maintenance_description|default_if_none:""|linebreaksbr }}</div>
             </div>
         {% endif %}
-        {% if lines or lines is not None and not piece.maintenance %}{% include "resourcekits/fragments/content_list.html" %}{% endif %}
+        {% if lines or lines is not None and not piece.maintenance %}{% include "depo/fragments/content_list.html" %}{% endif %}
         {% if comment %}<div class="card-body border-top"><strong class="d-block">{% translate "Comment" %}</strong><div class="text-break">{{ comment|linebreaksbr }}</div></div>{% endif %}
         {% if card_body %}
             <div class="card-body flex-grow-0 border-top">{% include card_body %}</div>

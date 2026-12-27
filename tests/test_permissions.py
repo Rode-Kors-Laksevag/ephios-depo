@@ -14,22 +14,22 @@ from tests.conftest import set_schedule
 class DepotCapabilityTests(CapabilityTestCase):
     def test_the_maintenance_notification_follows_the_change_grant(self):
         set_schedule(self.equipment, enabled=True, next_due=timezone.localdate())
-        self.grant("resourcekits.change_equipment")
+        self.grant("depo.change_equipment")
         handler = MaintenanceDueNotification
         handler.send(self.equipment)
         notification = Notification.objects.get(slug=handler.slug, user=self.user)
         self.assertFalse(handler.is_obsolete(notification))
         self.assertFalse(Notification.objects.filter(slug=handler.slug, user=self.other).exists())
-        self.revoke("resourcekits.change_equipment")
+        self.revoke("depo.change_equipment")
         notification = Notification.objects.get(pk=notification.pk)
         self.assertTrue(handler.is_obsolete(notification))
 
     def test_the_depot_page_offers_only_what_the_user_holds(self):
-        with only("ephios_depo", "ephios_resourcekits"):
+        with only("ephios_depo", "ephios_depo"):
             response = self.client.get(reverse("depo:landing"))
             self.assertAllowed(response)
             self.assertEqual([button["label"] for button in response.context["action_buttons"]], [])
-            self.grant("resourcekits.view_equipment")
+            self.grant("depo.view_equipment")
             response = self.client.get(reverse("depo:landing"))
             self.assertIn(
                 "Equipment", [str(button["label"]) for button in response.context["action_buttons"]]

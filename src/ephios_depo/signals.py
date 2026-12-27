@@ -1,12 +1,12 @@
 from datetime import UTC, datetime, timedelta
 from math import cos, isfinite, radians
 
-from django.db.models import Max, Min, Q
+from django.db.models import Max, Min, ProtectedError, Q
 from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 from django.template.loader import render_to_string
 from django.templatetags.static import static
-from django.urls import reverse
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.html import format_html
@@ -20,6 +20,7 @@ from ephios.core.signals import (
     nav_link,
     periodic_signal,
     register_group_permission_fields,
+    register_notification_types,
     settings_sections,
 )
 from ephios.core.views.settings import SETTINGS_MANAGEMENT_SECTION_KEY
@@ -27,40 +28,61 @@ from ephios.extra.permissions import PermissionField
 from ephios.modellogging.log import update_log
 from ephios.modellogging.recorders import InstanceActionType
 from ephios_depo.dynamic_preferences_registry import VehicleDeviationType
-from ephios_depo.integrations import get_deviation_model
+from ephios_depo.integrations import (
+    get_deviation_model,
+    get_vehicle_booking_model,
+    get_vehicle_model,
+    get_vehicle_tracker_model,
+    has_vehicles,
+    vehicle_content_type,
+    vehicles_installed,
+)
 from ephios_depo.models import (
     DepoDeviationLink,
-    DepoItem,
+    DepoRecord,
+    MaintenancePlan,
     WorkOrder,
+    hydrate_workorder_vehicles,
     log_run,
     open_deviations_for,
     plan_vehicle_id,
     reports_deviations,
-    vehicle_content_type,
 )
 from ephios_depo.notifications import (
     VEHICLE_MAINTENANCE_PERMISSIONS,
+    EquipmentNotification,
     MaintenanceDueNotification,
 )
 from ephios_depo.views.landing import depot_action_buttons
-from ephios_depo.views.packing import PackingListView
-from ephios_resourcekits.models import MaintenancePlan
-from ephios_resourcekits.signals import (
-    checked_out_amount,
-    packing_list_view,
-)
-from ephios_vehicles.models import Vehicle, VehicleTracker
-from ephios_vehicles.signals import maintenance_due
 
-PACKING_LIST = PackingListView.as_view()
-# The packing and settings pages do not belong to the Depo top-level nav highlight.
+EQUIPMENT_URL_NAMES = frozenset({
+    "equipment_list",
+    "equipment_add",
+    "equipment_edit",
+    "equipment_delete",
+    "equipment_detail",
+    "equipment_locations",
+    "equipment_location_delete",
+})
+
+PACKING_LIST_URL_NAMES = frozenset({
+    "equipmentlist_list",
+    "equipmentlist_create",
+    "equipmentlist_edit",
+    "equipmentlist_delete",
+    "equipmentlist_detail",
+    "equipmentlist_detail_pdf",
+})
+
 NON_DEPO_NAV_PAGES = {
     "booking_packing",
     "checkout_packing_list",
     "checkout_booking_packing",
     "settings",
+    *EQUIPMENT_URL_NAMES,
+    *PACKING_LIST_URL_NAMES,
 }
-DEPOT_VIEW_PERMISSIONS = ("depo.manage_equipment", "resourcekits.view_equipment")
+DEPOT_VIEW_PERMISSIONS = ("depo.manage_equipment", "depo.view_equipment")
 
 
 def geozone():
@@ -92,19 +114,28 @@ def depo_css(sender, request, **kwargs):
 
 @receiver(nav_link, dispatch_uid="ephios_depo.signals.nav_link")
 def add_nav_link(sender, request, **kwargs):
-    if not depot_action_buttons(request.user):
-        return []
-    return [
-        {
+    links = []
+    match = getattr(request, "resolver_match", None)
+    in_app = bool(match and match.app_name == "depo")
+    if depot_action_buttons(request.user):
+        links.append({
             "label": _("Depo"),
             "url": reverse("depo:landing"),
-            "active": bool(
-                request.resolver_match
-                and request.resolver_match.app_name == "depo"
-                and request.resolver_match.url_name not in NON_DEPO_NAV_PAGES
-            ),
-        }
-    ]
+            "active": in_app and match.url_name not in NON_DEPO_NAV_PAGES,
+        })
+    if request.user.has_perm("depo.view_equipment"):
+        links.append({
+            "label": _("Equipment"),
+            "url": reverse_lazy("depo:equipment_list"),
+            "active": in_app and match.url_name in EQUIPMENT_URL_NAMES,
+        })
+    if request.user.has_perm("depo.view_equipment_list"):
+        links.append({
+            "label": _("Packing lists"),
+            "url": reverse_lazy("depo:equipmentlist_list"),
+            "active": in_app and match.url_name in PACKING_LIST_URL_NAMES,
+        })
+    return links
 
 
 @receiver(settings_sections, dispatch_uid="ephios_depo.signals.settings_sections")
@@ -129,6 +160,56 @@ def add_settings_section(sender, request, **kwargs):
 def group_permission_fields(sender, **kwargs):
     return [
         (
+            "equipment_view",
+            PermissionField(
+                label=_("Can view equipment"),
+                help_text=_(
+                    "If checked, users in this group can view equipment and where it is stored."
+                ),
+                permissions=["depo.view_equipment", "depo.view_equipment_location"],
+            ),
+        ),
+        (
+            "equipment_change",
+            PermissionField(
+                label=_("Can edit equipment"),
+                help_text=_(
+                    "If checked, users in this group can add, edit and delete equipment and "
+                    "equipment locations."
+                ),
+                permissions=[
+                    "depo.add_equipment",
+                    "depo.change_equipment",
+                    "depo.delete_equipment",
+                    "depo.add_equipment_location",
+                    "depo.change_equipment_location",
+                    "depo.delete_equipment_location",
+                ],
+            ),
+        ),
+        (
+            "packing_view",
+            PermissionField(
+                label=_("Can view packing lists"),
+                help_text=_("If checked, users in this group can view packing lists."),
+                permissions=["depo.view_equipment_list"],
+            ),
+        ),
+        (
+            "packing_change",
+            PermissionField(
+                label=_("Can edit packing lists"),
+                help_text=_(
+                    "If checked, users in this group can create, edit and delete packing lists."
+                ),
+                permissions=[
+                    "depo.add_equipment_list",
+                    "depo.change_equipment_list",
+                    "depo.delete_equipment_list",
+                ],
+            ),
+        ),
+        (
             "equipment_manage",
             PermissionField(
                 label=_("Can perform a depo control"),
@@ -149,23 +230,25 @@ def group_permission_fields(sender, **kwargs):
     ]
 
 
-@receiver(packing_list_view, dispatch_uid="ephios_depo.signals.packing_list_view")
-def provide_packing_list_view(sender, request, **kwargs):
-    return PACKING_LIST if request.user.has_perm("depo.manage_equipment") else None
-
-
-@receiver(checked_out_amount, dispatch_uid="ephios_depo.signals.checked_out_amount")
-def count_checked_out(sender, equipment, **kwargs):
-    return DepoItem.objects.out().filter(equipment=equipment).count()
+@receiver(
+    register_notification_types,
+    dispatch_uid="ephios_depo.signals.register_equipment_notification_types",
+)
+def register_equipment_notification_types(sender, **kwargs):
+    return EquipmentNotification.__subclasses__()
 
 
 @receiver(periodic_signal, dispatch_uid="ephios_depo.signals.notify_due_maintenance")
 def notify_due_maintenance(sender, **kwargs):
     sent = Notification.objects.filter(slug=MaintenanceDueNotification.slug)
-    due = WorkOrder.objects.select_related("equipment__location", "vehicle").filter(
-        record=None, plan__enabled=True, due__lte=timezone.localdate()
+    due = hydrate_workorder_vehicles(
+        WorkOrder.objects.select_related("equipment__location").filter(
+            record=None, plan__enabled=True, due__lte=timezone.localdate()
+        )
     )
     for order in due:
+        if order.subject is None:
+            continue
         day = order.due.isoformat()
         if not sent.filter(data__work_order=order.pk, data__due=day).exists():
             MaintenanceDueNotification.send(order.subject, due=day, work_order=order.pk)
@@ -212,22 +295,30 @@ def open_work_order(sender, instance, **kwargs):
         )
 
 
-@receiver(
-    post_delete,
-    sender=Vehicle,
-    dispatch_uid="ephios_depo.signals.cleanup_vehicle_maintenance_plans",
-)
-def cleanup_vehicle_maintenance_plans(sender, instance, **kwargs):
-    """Remove generic MaintenancePlans targeting a deleted vehicle."""
-    MaintenancePlan.objects.filter(
-        target_content_type=vehicle_content_type(),
-        target_object_id=instance.pk,
-    ).delete()
+# --- Optional ephios-vehicles integrations ---
+
+
+def cleanup_deleted_vehicle(sender, instance, **kwargs):
+    if (vct := vehicle_content_type()) is not None:
+        MaintenancePlan.objects.filter(
+            target_content_type=vct,
+            target_object_id=instance.pk,
+        ).delete()
+    WorkOrder.objects.filter(vehicle_id=instance.pk).delete()
+    DepoRecord.objects.filter(vehicle_id=instance.pk).update(vehicle_id=None)
+    DepoDeviationLink.objects.filter(vehicle_id=instance.pk).update(vehicle_id=None)
+
+
+def protect_deleted_drive(sender, instance, **kwargs):
+    protected = list(DepoRecord.objects.filter(drive_id=instance.pk))
+    if protected:
+        raise ProtectedError(
+            "Cannot delete drive with attached DepoRecord(s).",
+            protected,
+        )
 
 
 def report_vehicle(vehicle, since, title, text, **values):
-    """Open a deviation on the vehicle in the configured vehicle category, unless one
-    of this title was opened after since."""
     if not reports_deviations():
         return
     Deviation = get_deviation_model()
@@ -247,12 +338,14 @@ def report_vehicle(vehicle, since, title, text, **values):
 
 @receiver(periodic_signal, dispatch_uid="ephios_depo.signals.report_vehicles")
 def report_vehicles(sender, **kwargs):
-    """Out of the geozone with no drive in progress (once per trip out), and low fuel two hours
-    into a stay in it (once per drop below the limit), each open a deviation."""
-    if not reports_deviations():
+    if not (has_vehicles() and reports_deviations()):
         return
     zone = geozone()
     if zone is None:
+        return
+    Vehicle = get_vehicle_model()
+    VehicleTracker = get_vehicle_tracker_model()
+    if Vehicle is None or VehicleTracker is None:
         return
     for vehicle in Vehicle.objects.exclude(sender=""):
         limit = vehicle.fuel_limit
@@ -304,7 +397,6 @@ def vehicle_work_orders(sender, request, vehicle=None, vehicles=None, **kwargs):
         return ""
     targets = [vehicle] if vehicle is not None else vehicles
     rows = WorkOrder.objects.open_for(request.user, vehicle__in=targets)
-    # Stripped, so that no rows read as nothing to show.
     return render_to_string("depo/fragments/open_work_orders.html", {"rows": rows}).strip()
 
 
@@ -317,7 +409,7 @@ def vehicle_maintenance_history(sender, request, vehicle, **kwargs):
     if not request.user.has_perms(DEPOT_VIEW_PERMISSIONS):
         return ""
     return render_to_string(
-        "vehicles/fragments/booking_list.html",
+        "depo/fragments/section_list.html",
         {
             "heading": _("Maintenance history"),
             "icon": "history",
@@ -345,17 +437,39 @@ def vehicle_add_maintenance(sender, request, vehicle, **kwargs):
     )
 
 
-@receiver(maintenance_due, dispatch_uid="ephios_depo.signals.vehicle_maintenance_due")
 def vehicle_maintenance_due(sender, vehicles, **kwargs):
-    """The day the soonest open work order of each vehicle is due."""
+    ids = [v.pk if hasattr(v, "pk") else v for v in vehicles]
     return dict(
         WorkOrder.objects
         .open()
-        .filter(vehicle__in=vehicles, plan__enabled=True, due__isnull=False)
-        .values("vehicle")
+        .filter(vehicle_id__in=ids, plan__enabled=True, due__isnull=False)
+        .values("vehicle_id")
         .annotate(day=Min("due"))
-        .values_list("vehicle", "day")
+        .values_list("vehicle_id", "day")
     )
+
+
+if vehicles_installed():
+    from ephios_vehicles.signals import maintenance_due
+
+    maintenance_due.connect(
+        vehicle_maintenance_due, dispatch_uid="ephios_depo.signals.vehicle_maintenance_due"
+    )
+    if (_Vehicle := get_vehicle_model()) is not None:
+        post_delete.connect(
+            cleanup_deleted_vehicle,
+            sender=_Vehicle,
+            dispatch_uid="ephios_depo.signals.cleanup_deleted_vehicle",
+        )
+    if (_VehicleBooking := get_vehicle_booking_model()) is not None:
+        pre_delete.connect(
+            protect_deleted_drive,
+            sender=_VehicleBooking,
+            dispatch_uid="ephios_depo.signals.protect_deleted_drive",
+        )
+
+
+# --- Optional ephios-deviations integrations ---
 
 
 def log_deleted_run_deviation(sender, instance, **kwargs):

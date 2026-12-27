@@ -16,7 +16,7 @@ from ephios.modellogging.models import LogEntry
 from ephios_depo.dynamic_preferences_registry import DepotDeviationType
 from ephios_depo.models import DepoItem, DepoOrder, DepoRecord
 from ephios_deviations.models import Deviation
-from ephios_resourcekits.models import Equipment, EquipmentContent, EquipmentLocation
+from ephios_depo.models import Equipment, EquipmentContent, EquipmentLocation
 from tests.conftest import scheduled, set_schedule, url_pk, weekly
 
 
@@ -597,7 +597,7 @@ class CompletionTests(TestCase):
 
     def viewer(self):
         technician = UserProfile.objects.create(email="viewer@example.test")
-        for permission in ("depo.manage_equipment", "resourcekits.view_equipment"):
+        for permission in ("depo.manage_equipment", "depo.view_equipment"):
             assign_perm(permission, technician)
         self.client.force_login(technician)
         return technician
@@ -625,7 +625,7 @@ class CompletionTests(TestCase):
     def test_completing_needs_the_right_to_perform_a_depo_control(self):
         editor = UserProfile.objects.create(email="editor@example.test")
         for permission in ("view_equipment", "change_equipment"):
-            assign_perm(f"resourcekits.{permission}", editor)
+            assign_perm(f"depo.{permission}", editor)
         DepoRecord.objects.filter(pk=self.run_record.pk).update(user=editor)
         self.client.force_login(editor)
         self.assertEqual(self.complete().status_code, 403)

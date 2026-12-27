@@ -7,7 +7,7 @@ from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
 from ephios_depo.forms import MaintenanceSettingsForm
-from ephios_resourcekits.models import Equipment, EquipmentLocation
+from ephios_depo.models import Equipment, EquipmentLocation
 from tests.conftest import MAINTENANCE, scheduled, set_schedule
 
 
@@ -211,7 +211,7 @@ class MaintenanceSettingsTests(TestCase):
         set_schedule(self.equipment, enabled=True)
         technician = UserProfile.objects.create(email="looker@example.test")
         assign_perm("depo.manage_equipment", technician)
-        assign_perm("resourcekits.view_equipment", technician)
+        assign_perm("depo.view_equipment", technician)
         self.client.force_login(technician)
         self.assertEqual(self.client.get(self.url).status_code, 404)
         self.assertEqual(

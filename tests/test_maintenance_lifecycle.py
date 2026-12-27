@@ -7,7 +7,7 @@ from django.utils import timezone
 from ephios.core.models import UserProfile
 from ephios_depo.forms import MaintenanceSettingsForm
 from ephios_depo.models import DepoItem, DepoRecord, change_schedule
-from ephios_resourcekits.models import Equipment, EquipmentLocation
+from ephios_depo.models import Equipment, EquipmentLocation
 from tests.conftest import scheduled, set_schedule, weekly, weekly_until
 
 

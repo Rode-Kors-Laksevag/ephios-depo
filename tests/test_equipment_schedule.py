@@ -9,7 +9,7 @@ from ephios.core.services.notifications.types import enabled_notification_types
 from ephios.core.signals import register_group_permission_fields, register_notification_types
 from ephios_depo.notifications import MaintenanceDueNotification
 from ephios_depo.signals import notify_due_maintenance
-from ephios_resourcekits.models import Equipment, EquipmentLocation
+from ephios_depo.models import Equipment, EquipmentLocation
 from tests.conftest import LOCAL_PLUGINS, only
 from tests.conftest import scheduled, set_schedule
 
@@ -29,7 +29,7 @@ class EquipmentScheduleTests(TestCase):
         self.equipment = Equipment.objects.create(
             title="Batteries", amount=10, location=EquipmentLocation.objects.create(name="Store")
         )
-        self.edit = reverse("resourcekits:equipment_edit", args=[self.equipment.pk])
+        self.edit = reverse("depo:equipment_edit", args=[self.equipment.pk])
 
     def save_form(self, next_due):
         return self.client.post(
@@ -51,10 +51,10 @@ class EquipmentScheduleTests(TestCase):
         self.assertEqual(scheduled(self.equipment).next_due, date(2026, 10, 1))
         self.assertTrue(scheduled(self.equipment).enabled)
         self.assertNotContains(
-            self.client.get(reverse("resourcekits:equipment_add")), 'name="next_due"'
+            self.client.get(reverse("depo:equipment_add")), 'name="next_due"'
         )
         added = self.client.post(
-            reverse("resourcekits:equipment_add"),
+            reverse("depo:equipment_add"),
             {
                 **EMPTY_CONTENTS,
                 "title": "Vests",
@@ -86,7 +86,8 @@ class EquipmentScheduleTests(TestCase):
             self.assertEqual(self.save_form("2027-01-01").status_code, 302)
             types = [notification.slug for notification in enabled_notification_types()]
         self.assertEqual(scheduled(self.equipment).next_due, date(2026, 10, 1))
-        self.assertIn("equipment_restock", types)
+        self.assertNotIn("equipment_restock", types)
+        self.assertNotIn("maintenance_due", types)
 
     def test_the_maintenance_notification_keeps_its_place_after_the_restock_notification(self):
         types = [notification.slug for notification in enabled_notification_types()]
@@ -100,15 +101,14 @@ class EquipmentScheduleTests(TestCase):
                 {
                     "ephios_depo.signals",
                     "ephios_deviations.signals",
-                    "ephios_resourcekits.receivers",
                     "ephios_vehicles.receivers",
                 },
             ),
             (
                 register_notification_types,
                 {
+                    "ephios_depo.signals",
                     "ephios_deviations.signals",
-                    "ephios_resourcekits.receivers",
                     "ephios_vehicles.receivers",
                 },
             ),

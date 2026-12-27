@@ -4,6 +4,19 @@ from django.urls import resolve, reverse
 from ephios_depo.urls import urlpatterns
 
 PATHS = {
+    "equipment_list": ([], "/equipment/"),
+    "equipment_add": ([], "/equipment/add/"),
+    "equipment_edit": ([7], "/equipment/edit/7/"),
+    "equipment_delete": ([7], "/equipment/delete/7/"),
+    "equipment_locations": ([], "/equipment/locations/"),
+    "equipment_location_delete": ([7], "/equipment/locations/7/delete/"),
+    "equipment_detail": ([7], "/equipment/7/"),
+    "equipmentlist_list": ([], "/packing-lists/"),
+    "equipmentlist_create": ([], "/packing-lists/new/"),
+    "equipmentlist_edit": ([7], "/packing-lists/7/edit/"),
+    "equipmentlist_delete": ([7], "/packing-lists/7/delete/"),
+    "equipmentlist_detail": ([7], "/packing-lists/7/"),
+    "equipmentlist_detail_pdf": ([7], "/packing-lists/7/pdf/"),
     "landing": ([], "/depo/"),
     "settings": ([], "/depo/settings/"),
     "index": ([], "/depo/control/"),

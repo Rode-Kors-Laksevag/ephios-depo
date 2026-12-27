@@ -6,7 +6,7 @@ from django.utils.formats import date_format
 
 from ephios_depo.models import DepoRecord
 from ephios_depo.templatetags.depo_extras import checkout_tooltip
-from ephios_resourcekits.models import (
+from ephios_depo.models import (
     Equipment,
     EquipmentContent,
     EquipmentList,
@@ -20,7 +20,7 @@ class EquipmentInUseTests(CheckoutTestCase):
     def test_equipment_in_use_is_one_row_per_checkout_for_drives_and_hand_checkouts_alike(self):
         by_drive = self.drive_out()
         self.by_hand(self.bag)
-        by_hand = checkouts().get(drive=None)
+        by_hand = checkouts().get(drive_id=None)
         self.assertEqual(self.rows(), [by_hand, by_drive])
 
     def test_the_equipment_board_reads_purpose_responsible_assigned_to_and_action_with_a_check_in_button(
@@ -28,7 +28,7 @@ class EquipmentInUseTests(CheckoutTestCase):
     ):
         running = self.drive_out(end=False)
         self.by_hand(self.bag, purpose="Kurs")
-        by_hand = checkouts().get(drive=None)
+        by_hand = checkouts().get(drive_id=None)
         ended = DepoRecord.objects.create(flow="check_out", purpose="Aksjon", user=self.user)
         page = self.client.get(reverse("depo:overview"))
         listed = page.content.decode().split("<main")[1]
@@ -74,7 +74,7 @@ class EquipmentInUseTests(CheckoutTestCase):
 
     def test_overview_tooltip_lists_every_counted_piece_without_queries_per_row(self):
         checkout = self.drive_out()
-        checkout.items.get(equipment=self.bag).bring_back(self.user)
+        checkout.items.filter(equipment=self.bag).get().bring_back(self.user)
         row = self.rows()[0]
         self.assertEqual((row.returned, row.total), (1, 2))
         with self.assertNumQueries(0):
@@ -144,17 +144,17 @@ class EquipmentInUseTests(CheckoutTestCase):
         )
         drive.set_plans([plan.pk])
         DepoRecord.objects.set_packed(drive, [self.bag.pk, self.stretcher.pk, self.torch.pk])
-        self.assert_shows_the_plan(checkouts().get(drive=drive))
+        self.assert_shows_the_plan(checkouts().get(drive_id=drive.pk))
 
     def test_a_hand_checkout_shows_the_contents_its_packing_plan_chose(self):
         plan = self.packing_plan()
         self.by_hand(self.bag, self.stretcher, self.torch, plans=[plan])
-        self.assert_shows_the_plan(checkouts().get(drive=None))
+        self.assert_shows_the_plan(checkouts().get(drive_id=None))
 
     def test_a_piece_checked_out_on_its_own_shows_its_own_contents_not_a_plans(self):
         self.packing_plan()
         self.by_hand(self.bag, self.torch)
-        table = self.contents_shown(checkouts().get(drive=None))
+        table = self.contents_shown(checkouts().get(drive_id=None))
         self.assertIn("Radio × 6", table)
         self.assertIn("Batteri × 4", table)
         self.assertNotIn("Radio × 2", table)
@@ -177,7 +177,7 @@ class EquipmentInUseTests(CheckoutTestCase):
         DepoRecord.objects.set_packed(drive, [self.bag.pk, self.stretcher.pk, self.torch.pk])
         plan.items.filter(equipment=self.bag).update(contents=[])
         drive.set_plans([])
-        self.assert_shows_the_plan(checkouts().get(drive=drive))
+        self.assert_shows_the_plan(checkouts().get(drive_id=drive.pk))
 
     def test_the_check_in_shows_what_went_out_beside_the_registers_expiry(self):
         plan = self.packing_plan()

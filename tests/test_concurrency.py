@@ -8,11 +8,11 @@ from django.test import skipUnlessDBFeature
 from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
-from ephios_depo.models import DepoItem, DepoRecord
+from ephios_depo.models import DepoItem, DepoRecord, MaintenancePlan
 from ephios_depo.views.control import ControlDeviationView, ControlSummaryView, ControlView
 from ephios_depo.views.maintenance import MaintenanceSettingsView
 from ephios_deviations.models import Deviation, DeviationAttachment, DeviationComment, DeviationType
-from ephios_resourcekits.models import Equipment, MaintenancePlan
+from ephios_depo.models import Equipment
 from ephios_vehicles.models import Vehicle, VehicleBooking
 from tests.conftest import ConcurrencyTestCase
 from tests.conftest import MAINTENANCE, scheduled, set_schedule
@@ -68,7 +68,7 @@ class RunConcurrencyTests(ConcurrencyTestCase):
         )
         DepoRecord.objects.set_packed(drive, [self.equipment.pk])
         drive.end()
-        item = DepoItem.objects.get(record__drive=drive)
+        item = DepoItem.objects.get(record__drive_id=drive.pk)
 
         def check_in():
             try:
@@ -83,15 +83,15 @@ class RunConcurrencyTests(ConcurrencyTestCase):
         self.equipment.refresh_from_db()
         self.assertEqual(self.equipment.amount, 2)
         self.assertEqual(self.equipment.history.filter(quantity_delta=1).count(), 1)
-        self.assertFalse(DepoItem.objects.out().filter(record__drive=drive).exists())
-        self.assertIsNotNone(DepoRecord.objects.get(drive=drive).completed_at)
+        self.assertFalse(DepoItem.objects.out().filter(record__drive_id=drive.pk).exists())
+        self.assertIsNotNone(DepoRecord.objects.get(drive_id=drive.pk).completed_at)
 
     def test_a_technician_who_may_change_equipment_saves_settings_and_completes_a_control(self):
         technician = UserProfile.objects.create(
             email="scoped-technician@example.test", display_name="Scoped"
         )
         assign_perm("depo.manage_equipment", technician)
-        for permission in ("resourcekits.view_equipment", "resourcekits.change_equipment"):
+        for permission in ("depo.view_equipment", "depo.change_equipment"):
             assign_perm(permission, technician)
         set_schedule(self.equipment, enabled=True)
         plan = scheduled(self.equipment)

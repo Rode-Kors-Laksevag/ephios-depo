@@ -1,38 +1,363 @@
-from datetime import time
+from datetime import datetime, time
 from functools import reduce
 from operator import or_
 
 from django import forms
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Q, Value
 from django.db.models.functions import Concat, Replace
+from django.forms import BaseModelFormSet, formset_factory, modelformset_factory
+from django.forms.formsets import DELETION_FIELD_NAME
+from django.forms.models import inlineformset_factory
+from django.forms.utils import from_current_timezone
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from django_select2.forms import ModelSelect2Widget, Select2Widget
+from django_select2.forms import ModelSelect2Widget, Select2MultipleWidget, Select2Widget
 
-from ephios.extra.widgets import CustomDateInput
-from ephios_depo.models import DepoItem, DepoOrder, DepoRecord, vehicle_plans_q
-from ephios_resourcekits.models import Equipment, MaintenancePlan
-from ephios_resourcekits.repeats import RepeatsField
-from ephios_vehicles.forms import SearchDateFilterForm, booking_period
-from ephios_vehicles.models import Vehicle, VehicleBooking
+from ephios.extra.widgets import CustomDateInput, MarkdownTextarea
+from ephios_depo.integrations import (
+    get_vehicle_booking_model,
+    get_vehicle_model,
+    has_vehicles,
+    vehicles_installed,
+)
+from ephios_depo.models import (
+    DepoItem,
+    DepoOrder,
+    DepoRecord,
+    Equipment,
+    EquipmentContent,
+    EquipmentList,
+    EquipmentLocation,
+    EquipmentLog,
+    MaintenancePlan,
+    by_shelf,
+    hydrate_vehicle_refs,
+    vehicle_plans_q,
+)
+from ephios_depo.notifications import EquipmentRestockNotification, needs_restock
+from ephios_depo.repeats import RepeatsField, fit
+
+
+def order_choices(field, items):
+    choices = [(obj.pk, str(obj)) for obj in items]
+    field.choices = (
+        [("", field.empty_label), *choices] if field.empty_label is not None else choices
+    )
+
+
+def booking_period(form, repeats_field, zone):
+    """The start and end of the form's date and time fields, or None when missing or invalid."""
+    data = form.cleaned_data
+    period = None
+    if all(data.get(name) for name in ["start_date", "start_time", "end_date", "end_time"]):
+        start = from_current_timezone(datetime.combine(data["start_date"], data["start_time"]))
+        end = from_current_timezone(datetime.combine(data["end_date"], data["end_time"]))
+        if end > start:
+            period = start, end
+        else:
+            target = "end_date" if form.fields["end_time"].widget.is_hidden else "end_time"
+            form.add_error(target, _("The end must be after the start."))
+    if period and data.get(repeats_field) is not None:
+        try:
+            data[repeats_field] = fit(data[repeats_field], period[0].astimezone(zone))
+        except ValidationError as error:
+            form.add_error(repeats_field, error)
+    return period
+
+
+class SearchDateFilterForm(forms.Form):
+    query = forms.CharField(
+        label=_("Search"),
+        widget=forms.TextInput(attrs={"placeholder": _("Search for…")}),
+        required=False,
+    )
+    date_from = forms.DateField(widget=CustomDateInput, required=False, label=_("Date"))
+    date_to = forms.DateField(
+        widget=CustomDateInput(attrs={"aria-label": _("To")}), required=False, label=_("To")
+    )
+
+    def filter_date(self, queryset, field):
+        if self.cleaned_data["date_from"]:
+            queryset = queryset.filter(**{f"{field}__gte": self.cleaned_data["date_from"]})
+        if self.cleaned_data["date_to"]:
+            queryset = queryset.filter(**{f"{field}__lte": self.cleaned_data["date_to"]})
+        return queryset
+
+
+# ---------------------------------------------------------------------------
+# Equipment, Storage Locations, Contents & Packing Lists forms
+# ---------------------------------------------------------------------------
+
+
+class EquipmentForm(forms.ModelForm):
+    class Meta:
+        model = Equipment
+        fields = ["title", "location", "amount", "fixed_amount", "min_amount"]
+
+    def __init__(self, *args, user, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+        if not self.instance.pk:
+            self.initial["amount"] = None
+        else:
+            self.fields["amount"].show_hidden_initial = True
+        self.fields["amount"].disabled = self.instance.fixed_amount
+        order_choices(self.fields["location"], by_shelf(self.fields["location"].queryset))
+
+    def clean_amount(self):
+        amount = self.cleaned_data["amount"]
+        shown = self.instance.amount
+        if self.instance.pk and (posted := self.data.get(self["amount"].html_initial_name)):
+            shown = self.fields["amount"].to_python(posted)
+        self.amount_change = amount - shown if self.instance.pk else 0
+        if self.amount_change and shown != self.instance.amount:
+            raise forms.ValidationError(
+                _(
+                    "The amount changed to %(amount)s while this page was open. Check it and save again."
+                )
+                % {"amount": self.instance.amount}
+            )
+        return amount
+
+    @transaction.atomic
+    def save(self, commit=True):
+        if not commit:
+            return super().save(commit=False)
+        if not self.instance.pk:
+            equipment = super().save()
+            EquipmentLog.objects.create(
+                equipment=equipment,
+                actor=self.user,
+                quantity_delta=equipment.amount,
+                quantity_after=equipment.amount,
+                notes="Initial amount",
+            )
+        else:
+            super().save(commit=False)
+            Equipment.objects.select_for_update().get(pk=self.instance.pk)
+            fields = ["title", "location", "fixed_amount", "min_amount"]
+            if self.instance.fixed_amount:
+                fields.append("amount")
+            self.instance.save(update_fields=fields)
+            self.instance.refresh_from_db()
+            equipment = self.instance
+            if self.amount_change:
+                equipment.add_amount(
+                    self.user, self.amount_change, "Changed when editing the equipment"
+                )
+                equipment.refresh_from_db()
+        owned = equipment.owned_amount
+        out = owned - equipment.amount
+        before = self.initial
+        if needs_restock(owned, equipment.min_amount) and not needs_restock(
+            before["amount"] + out if before.get("amount") is not None else None,
+            before.get("min_amount"),
+        ):
+            EquipmentRestockNotification.send(equipment, acting_user=self.user)
+        return equipment
+
+
+class EquipmentContentForm(forms.ModelForm):
+    amount = forms.IntegerField(min_value=1, required=False, label=_("Amount"))
+    expiry_date = forms.DateField(required=False, label=_("Expiry date"), widget=CustomDateInput)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.instance.pk:
+            self.initial["amount"] = None
+
+
+EquipmentContentFormset = inlineformset_factory(
+    Equipment,
+    EquipmentContent,
+    fk_name="piece",
+    form=EquipmentContentForm,
+    fields=["item", "amount", "expiry_date"],
+    extra=0,
+)
+
+
+class BaseEquipmentLocationFormset(BaseModelFormSet):
+    def get_queryset(self):
+        return by_shelf(super().get_queryset())
+
+    def add_fields(self, form, index):
+        super().add_fields(form, index)
+        if form.instance.pk:
+            del form.fields[DELETION_FIELD_NAME]
+
+
+EquipmentLocationFormset = modelformset_factory(
+    EquipmentLocation,
+    formset=BaseEquipmentLocationFormset,
+    can_delete=True,
+    extra=0,
+    fields=["name", "icon"],
+)
+
+
+class PackingContentForm(forms.Form):
+    item = forms.ChoiceField(
+        label=_("Item"),
+        widget=Select2Widget(attrs={"data-placeholder": _("Choose an item")}),
+    )
+    amount = forms.CharField(label=_("Amount"), max_length=100)
+
+    def __init__(self, *args, choices, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["item"].choices = [("", ""), *choices]
+
+
+PackingContentFormset = formset_factory(PackingContentForm, extra=0, can_delete=True)
+
+
+class EquipmentListForm(forms.ModelForm):
+    class Meta:
+        model = EquipmentList
+        fields = ["name", "description"]
+        labels = {"name": _("Title")}
+        widgets = {"description": MarkdownTextarea}
+
+    def __init__(self, *args, user, **kwargs):
+        super().__init__(*args, **kwargs)
+        equipment = Equipment.objects.viewable_by(user).with_related()
+        ordered = by_shelf(equipment)
+        items = (
+            list(self.instance.items.filter(equipment__in=equipment)) if self.instance.pk else []
+        )
+        saved = {item.equipment_id: item.contents for item in items}
+        self.content_choices = {}
+        choices = []
+        for piece in ordered:
+            rows = {str(content.pk): content.item for content in piece.contents.all()}
+            for content in saved.get(piece.pk, ()):
+                rows.setdefault(str(content["id"]), content["item"])
+            if rows:
+                self.content_choices.update({key: (piece, name) for key, name in rows.items()})
+                choices.append((str(piece), list(rows.items())))
+        self.sections = []
+        for required, title in EquipmentList.SECTIONS:
+            prefix = "" if required else "optional_"
+            field = f"{prefix}equipment"
+            rows = [item for item in items if item.required == required]
+            self.fields[field] = forms.ModelMultipleChoiceField(
+                queryset=equipment,
+                required=False,
+                label=_("Equipment"),
+                initial=[item.equipment_id for item in rows],
+                widget=Select2MultipleWidget,
+            )
+            order_choices(self.fields[field], ordered)
+            initial = [
+                {"item": str(content["id"]), "amount": content["amount"]}
+                for item in rows
+                for content in item.contents
+            ]
+            contents = (
+                PackingContentFormset(
+                    self.data if self.is_bound else None,
+                    initial=initial,
+                    prefix=f"{prefix}contents",
+                    form_kwargs={"choices": choices},
+                )
+                if choices
+                else None
+            )
+            self.sections.append({
+                "title": title,
+                "required": required,
+                "equipment": self[field],
+                "contents": contents,
+            })
+
+    def clean(self):
+        data = super().clean()
+        self.selected = {}
+        for section in self.sections:
+            contents = section["contents"]
+            if contents is not None and not contents.is_valid():
+                continue
+            selected = {equipment.pk: [] for equipment in data.get(section["equipment"].name, [])}
+            for row in contents.cleaned_data if contents is not None else []:
+                if row and not row.get("DELETE"):
+                    equipment, name = self.content_choices[row["item"]]
+                    if equipment.pk not in selected:
+                        continue
+                    selected[equipment.pk].append({
+                        "id": int(row["item"]),
+                        "item": name,
+                        "amount": row["amount"],
+                    })
+            if self.selected.keys() & selected.keys():
+                raise forms.ValidationError(_("Choose each equipment in only one section."))
+            self.selected.update({
+                equipment_id: {"required": section["required"], "contents": rows}
+                for equipment_id, rows in selected.items()
+            })
+        return data
+
+    def is_valid(self):
+        valid = super().is_valid()
+        return all([
+            valid,
+            *(
+                section["contents"] is None or section["contents"].is_valid()
+                for section in self.sections
+            ),
+        ])
+
+    def save(self, commit=True):
+        equipment_list = super().save(commit)
+        if commit:
+            items = equipment_list.items
+            items.filter(equipment__in=self.fields["equipment"].queryset).exclude(
+                equipment_id__in=self.selected
+            ).delete()
+            for equipment_id, values in self.selected.items():
+                items.update_or_create(equipment_id=equipment_id, defaults=values)
+        return equipment_list
+
+
+# ---------------------------------------------------------------------------
+# Depot Control, Maintenance, Checkout & Order Filter forms
+# ---------------------------------------------------------------------------
 
 
 def responsible_matches(query):
     """The records whose responsible person's name holds the query, as DepoRecord.responsible."""
-    return Q(drive__current_driver__display_name__icontains=query) | Q(
-        drive__isnull=True, user__display_name__icontains=query
-    )
+    match = Q(drive_id__isnull=True, user__display_name__icontains=query)
+    if (VehicleBooking := get_vehicle_booking_model()) is not None:
+        drive_ids = list(
+            VehicleBooking.objects.filter(current_driver__display_name__icontains=query)
+            .values_list("pk", flat=True)
+        )
+        if drive_ids:
+            match |= Q(drive_id__in=drive_ids)
+    return match
 
 
 def car_matches(lookup, value):
     """The records whose car matches the lookup: a drive's vehicle, else the one picked."""
-    return Q(**{f"drive__vehicle__{lookup}": value}) | Q(
-        drive__isnull=True, **{f"vehicle__{lookup}": value}
+    Vehicle = get_vehicle_model()
+    VehicleBooking = get_vehicle_booking_model()
+    if Vehicle is None or VehicleBooking is None:
+        return Q(pk__in=[])
+    vehicle_ids = list(Vehicle.objects.filter(**{lookup: value}).values_list("pk", flat=True))
+    if not vehicle_ids:
+        return Q(pk__in=[])
+    drive_ids = list(
+        VehicleBooking.objects.filter(vehicle_id__in=vehicle_ids).values_list("pk", flat=True)
     )
+    match = Q(drive_id__isnull=True, vehicle_id__in=vehicle_ids)
+    if drive_ids:
+        match |= Q(drive_id__in=drive_ids)
+    return match
 
 
 class MaintenanceSettingsForm(forms.ModelForm):
-    """A piece's maintenance, set like a vehicle's maintenance booking."""
+    """A piece's maintenance schedule."""
 
     start_date = forms.DateField(widget=CustomDateInput, label=_("Start date"))
     start_time = forms.TimeField(widget=forms.HiddenInput, label=_("Start time"))
@@ -54,7 +379,6 @@ class MaintenanceSettingsForm(forms.ModelForm):
             timezone.localtime(moment) if moment else None
             for moment in (piece.maintenance_starts_at, piece.maintenance_ends_at)
         )
-        # The form opens on the day the piece is due next, at the times of its maintenance.
         self.initial.update(
             start_date=day,
             start_time=start.time() if start else time.min,
@@ -72,7 +396,6 @@ class MaintenanceSettingsForm(forms.ModelForm):
 
     @property
     def schedule(self):
-        """The fields to save; the period only when one of its fields was changed."""
         names = list(self._meta.fields)
         if (
             self.instance.pk is None
@@ -87,7 +410,6 @@ class MaintenanceSettingsForm(forms.ModelForm):
 
     @property
     def snapshot(self):
-        """The plan as the texts the read-only maintenance block prints."""
         return {
             field.name: field.field.widget.format_value(field.value())  # ty: ignore[missing-argument]
             for field in self
@@ -109,7 +431,8 @@ class MaintenanceAddForm(MaintenanceSettingsForm):
 class CheckoutForm(forms.Form):
     """What equipment is taken out for.
 
-    A running drive puts its vehicle and purpose on the checkout, or Other takes a typed purpose.
+    When ephios-vehicles is enabled, a running drive can be picked directly; otherwise
+    or when Other is chosen, a typed purpose is entered.
     """
 
     OTHER = "other"
@@ -119,10 +442,12 @@ class CheckoutForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.drives = {
-            f"drive-{drive.pk}": drive
-            for drive in VehicleBooking.objects.unfinished().select_related("vehicle")
-        }
+        self.drives = {}
+        if has_vehicles() and (VehicleBooking := get_vehicle_booking_model()) is not None:
+            self.drives = {
+                f"drive-{drive.pk}": drive
+                for drive in VehicleBooking.objects.unfinished().select_related("vehicle")
+            }
         self.fields["purpose"].choices = [
             ("", "---------"),
             *(
@@ -131,6 +456,8 @@ class CheckoutForm(forms.Form):
             ),
             (self.OTHER, _("Other")),
         ]
+        if not self.drives and not self.is_bound:
+            self.initial.setdefault("purpose", self.OTHER)
         if self.is_bound and self.data.get(self.add_prefix("purpose")) != self.OTHER:
             self.fields["other_purpose"].required = False
         self.fields["other_purpose"].widget.use_required_attribute = lambda initial: False
@@ -165,7 +492,6 @@ class DepoListFilterForm(SearchDateFilterForm):
     )
 
     def scope_match(self, scopes, extra=None):
-        """Build the Q for the chosen search_type, or OR all scopes when All is selected."""
         if selected := scopes.get(self.cleaned_data["search_type"]):
             return selected
         return (
@@ -177,7 +503,6 @@ class DepoListFilterForm(SearchDateFilterForm):
 
 class ControlHistoryFilterForm(DepoListFilterForm):
     search_type = None
-    # Shown once a type is chosen: a search for the equipment or vehicle of its records.
     piece = forms.CharField(
         required=False,
         widget=forms.TextInput(
@@ -192,7 +517,6 @@ class ControlHistoryFilterForm(DepoListFilterForm):
         self.fields["kinds"].choices = DepoRecord.Flow.choices
 
     def filter_records(self, records):
-        """The search matches the person who did a record, the driver for a drive's check out."""
         if not self.is_valid():
             return records
         data = self.cleaned_data
@@ -200,16 +524,12 @@ class ControlHistoryFilterForm(DepoListFilterForm):
             records = records.filter(responsible_matches(query))
         if data["kinds"]:
             records = records.filter(flow__in=data["kinds"])
-            # Without a type the field is hidden, so what it holds is left out.
             if piece := data["piece"].strip():
                 in_car = DepoRecord.objects.filter(car_matches("name__icontains", piece))
-                # A piece is named by its shelf and title. Spaces and hyphens are left out,
-                # so the vehicle "Unit 51" also finds what is on its shelf "Unit 5-1".
                 name = Concat("equipment__location__name", "equipment__title")
                 items = DepoItem.objects.annotate(
                     name=Replace(Replace(name, Value(" ")), Value("-"))
                 ).filter(
-                    # A check in went in the car its pieces came back from.
                     Q(name__icontains=piece.replace(" ", "").replace("-", ""))
                     | Q(returns__record__in=in_car)
                 )
@@ -236,11 +556,13 @@ class ScheduleFilterForm(DepoListFilterForm):
             return equipment
         data = self.cleaned_data
         if query := data["query"]:
+            eq_match = Q(equipment__title__icontains=query)
+            if (Vehicle := get_vehicle_model()) is not None:
+                eq_match |= vehicle_plans_q(Vehicle.objects.filter(name__icontains=query))
             equipment = equipment.filter(
                 self.scope_match({
                     "location": Q(equipment__location__name__icontains=query),
-                    "equipment": Q(equipment__title__icontains=query)
-                    | vehicle_plans_q(Vehicle.objects.filter(name__icontains=query)),
+                    "equipment": eq_match,
                 })
             )
         if data["kinds"]:
@@ -262,13 +584,14 @@ class CheckoutFilterForm(DepoListFilterForm):
             ("purpose", _("Purpose")),
         ]
         vehicles = {}
-        for drive, drive_vehicle, drive_name, vehicle, name in checkouts.values_list(
-            "drive_id", "drive__vehicle_id", "drive__vehicle__name", "vehicle_id", "vehicle__name"
-        ):
-            if drive:
-                vehicles[str(drive_vehicle or "private")] = drive_name or _("Private car")
-            elif vehicle:
-                vehicles[str(vehicle)] = name
+        if vehicles_installed():
+            for rec in hydrate_vehicle_refs(checkouts):
+                if rec.drive_id and rec.drive is not None:
+                    vehicles[str(rec.drive.vehicle_id or "private")] = (
+                        rec.drive.vehicle.name if rec.drive.vehicle_id else _("Private car")
+                    )
+                elif rec.vehicle_id and rec.vehicle is not None:
+                    vehicles[str(rec.vehicle_id)] = rec.vehicle.name
         self.fields["kinds"].label = _("Assigned to")
         self.fields["kinds"].choices = sorted(vehicles.items(), key=lambda item: str(item[1]))
 
@@ -286,13 +609,18 @@ class CheckoutFilterForm(DepoListFilterForm):
                 },
                 extra=car_matches("name__icontains", query),
             )
-            # Keep the contents counts independent of the item that matched the search.
             checkouts = checkouts.filter(pk__in=checkouts.filter(match).values("pk"))
         if data["kinds"]:
             vehicles = [kind for kind in data["kinds"] if kind != "private"]
-            match = car_matches("id__in", vehicles)
-            if "private" in data["kinds"]:
-                match |= Q(drive__isnull=False, drive__vehicle__isnull=True)
+            match = car_matches("id__in", vehicles) if vehicles else Q(pk__in=[])
+            if (
+                "private" in data["kinds"]
+                and (VehicleBooking := get_vehicle_booking_model()) is not None
+            ):
+                private_drive_ids = list(
+                    VehicleBooking.objects.filter(vehicle__isnull=True).values_list("pk", flat=True)
+                )
+                match |= Q(drive_id__in=private_drive_ids)
             checkouts = checkouts.filter(match)
         return self.filter_date(checkouts, "started_at__date")
 
@@ -332,17 +660,19 @@ class EquipmentOrderFilterForm(DepoListFilterForm):
 
 class ControlStartForm(forms.Form):
     pieces = forms.ModelMultipleChoiceField(queryset=Equipment.objects.none(), required=False)
-    vehicles = forms.ModelMultipleChoiceField(queryset=Vehicle.objects.none(), required=False)
 
     def __init__(self, *args, pieces, vehicles=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["pieces"].queryset = pieces
         if vehicles is not None:
-            self.fields["vehicles"].queryset = vehicles
+            self.fields["vehicles"] = forms.ModelMultipleChoiceField(
+                queryset=vehicles, required=False
+            )
+        else:
+            self.fields["vehicles"] = forms.MultipleChoiceField(choices=(), required=False)
 
     def clean(self):
         data = super().clean()
-        # A maintenance of vehicles alone ticks no piece.
         if not data.get("pieces") and not data.get("vehicles"):
             self.add_error("pieces", _("Check the form and try again."))
         return data

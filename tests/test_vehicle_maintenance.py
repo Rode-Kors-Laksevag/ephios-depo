@@ -10,11 +10,11 @@ from guardian.shortcuts import assign_perm, remove_perm
 
 from ephios.core.models import Notification, UserProfile
 from ephios.modellogging.models import LogEntry
-from ephios_depo.models import DepoRecord, WorkOrder, vehicle_plans_q
+from ephios_depo.models import DepoRecord, MaintenancePlan, WorkOrder, vehicle_plans_q
 from ephios_depo.notifications import MaintenanceDueNotification
 from ephios_depo.signals import notify_due_maintenance
 from ephios_deviations.models import Deviation, DeviationType
-from ephios_resourcekits.models import Equipment, EquipmentLocation, MaintenancePlan
+from ephios_depo.models import Equipment, EquipmentLocation
 from ephios_vehicles.forms import VehicleForm
 from ephios_vehicles.models import Booking, BookingType, Vehicle
 from tests.conftest import enable_plugins
@@ -29,7 +29,7 @@ class VehicleMaintenanceTests(VehicleTestCase):
     def setUp(self):
         enable_plugins(self)
         # Whoever maintains in the depot and may change vehicles; equipment is not theirs to change.
-        for permission in ("depo.manage_equipment", "resourcekits.view_equipment"):
+        for permission in ("depo.manage_equipment", "depo.view_equipment"):
             assign_perm(permission, self.booker)
         self.client.force_login(self.booker)
         self.due = timezone.localdate() + timedelta(days=3)
@@ -123,8 +123,8 @@ class VehicleMaintenanceTests(VehicleTestCase):
             self.assertEqual(self.client.get(url).status_code, 404)
         for permission in (
             "depo.manage_equipment",
-            "resourcekits.view_equipment",
-            "resourcekits.change_equipment",
+            "depo.view_equipment",
+            "depo.change_equipment",
         ):
             assign_perm(permission, self.viewer)
         self.client.force_login(self.viewer)
@@ -204,7 +204,7 @@ class VehicleMaintenanceTests(VehicleTestCase):
         self.assertEqual(self.plan.next_due, chosen)
 
     def test_vehicles_and_equipment_ticked_together_are_each_maintained(self):
-        assign_perm("resourcekits.change_equipment", self.booker)
+        assign_perm("depo.change_equipment", self.booker)
         piece = Equipment.objects.create(
             title="Radio", location=EquipmentLocation.objects.create(name="A-1")
         )
@@ -237,7 +237,7 @@ class VehicleMaintenanceTests(VehicleTestCase):
             {"plan": [self.plan.pk], "vehicles": [self.car.pk, self.boat.pk], "confirm": "true"},
         )
         self.assertRedirects(only_car, self.run_page)
-        self.assertFalse(DepoRecord.objects.filter(vehicle=self.boat).exists())
+        self.assertFalse(DepoRecord.objects.filter(vehicle_id=self.boat.pk).exists())
         DepoRecord.objects.all().delete()
         started = self.client.post(
             self.select,
@@ -253,7 +253,7 @@ class VehicleMaintenanceTests(VehicleTestCase):
         runs = DepoRecord.objects.filter(flow=DepoRecord.Flow.MAINTENANCE, completed_at=None)
         self.assertEqual(runs.count(), 3)
         self.assertEqual(
-            set(runs.values_list("vehicle", flat=True)), {self.car.pk, self.boat.pk, None}
+            set(runs.values_list("vehicle_id", flat=True)), {self.car.pk, self.boat.pk, None}
         )
         # They are worked one after another.
         boat_order = WorkOrder.objects.get(plan=boat_plan)

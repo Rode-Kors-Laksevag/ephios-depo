@@ -4,7 +4,7 @@ from django.urls import reverse
 from ephios.core.models import UserProfile
 from ephios_depo.models import DepoItem, DepoOrder, DepoRecord
 from ephios_deviations.models import Deviation, DeviationType
-from ephios_resourcekits.models import (
+from ephios_depo.models import (
     EquipmentList,
     EquipmentListItem,
     EquipmentLocation,
@@ -76,7 +76,7 @@ class StockIntegrityTests(CheckoutTestCase):
 
     def edit_page(self, piece):
         """What a browser would send back from the edit page as it was drawn."""
-        form = self.client.get(reverse("resourcekits:equipment_edit", args=[piece.pk])).context[
+        form = self.client.get(reverse("depo:equipment_edit", args=[piece.pk])).context[
             "form"
         ]
         data = {"contents-TOTAL_FORMS": 0, "contents-INITIAL_FORMS": 0}
@@ -89,7 +89,7 @@ class StockIntegrityTests(CheckoutTestCase):
 
     def save_edit(self, piece, data, **changes):
         return self.client.post(
-            reverse("resourcekits:equipment_edit", args=[piece.pk]), data | changes
+            reverse("depo:equipment_edit", args=[piece.pk]), data | changes
         )
 
     def messages(self, response):
@@ -186,7 +186,7 @@ class StockIntegrityTests(CheckoutTestCase):
         self.assertLedger()
 
     def test_09_saving_an_edit_page_opened_before_a_checkout_keeps_the_checkout(self):
-        edit = self.client.get(reverse("resourcekits:equipment_edit", args=[self.bag.pk]))
+        edit = self.client.get(reverse("depo:equipment_edit", args=[self.bag.pk]))
         self.assertContains(edit, 'name="initial-amount" value="10"')
         page = self.edit_page(self.bag)
         self.drive_out()
@@ -297,13 +297,13 @@ class StockIntegrityTests(CheckoutTestCase):
         drive.set_plans([])
         self.assertEqual(self.shelf(), (9, 4))
         drive.end()
-        self.check_in(drive.depo_records.active().first())
+        self.check_in(DepoRecord.objects.active().filter(drive_id=drive.pk).first())
         self.assertEqual(self.shelf(), (10, 4))
         self.assertLedger()
 
     def test_18_equipment_that_is_out_cannot_be_deleted(self):
         self.drive_out()
-        self.client.post(reverse("resourcekits:equipment_delete", args=[self.bag.pk]))
+        self.client.post(reverse("depo:equipment_delete", args=[self.bag.pk]))
         self.assertEqual(self.shelf(), (9, 3))
         self.assertEqual(self.out(self.bag), 1)
 
@@ -422,7 +422,7 @@ class StockIntegrityTests(CheckoutTestCase):
     def test_30_a_fixed_amount_is_greyed_out_on_the_edit_page(self):
         self.stretcher.fixed_amount = True
         self.stretcher.save(update_fields=["fixed_amount"])
-        page = self.client.get(reverse("resourcekits:equipment_edit", args=[self.stretcher.pk]))
+        page = self.client.get(reverse("depo:equipment_edit", args=[self.stretcher.pk]))
         self.assertTrue(page.context["form"]["amount"].field.disabled)
         self.save_edit(self.stretcher, self.edit_page(self.stretcher), amount=9)
         self.assertEqual(self.shelf(), (10, 4))

@@ -28,33 +28,46 @@ os.environ.setdefault("DEFAULT_FROM_EMAIL", "noreply@example.com")
 os.environ.setdefault("SERVER_EMAIL", "server@example.com")
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
+from django.apps import apps as django_apps
+from django.conf import settings as django_settings
+from django.contrib.contenttypes.models import ContentType
+
 from ephios.core.models import Event, EventType, Shift, UserProfile
 from ephios.core.plugins import get_all_plugins
-from ephios_depo.models import DepoItem, DepoRecord, WorkOrder
-from ephios_depo.signals import open_work_order
-from ephios_deviations.models import DeviationType
-from ephios_resourcekits.models import (
+from ephios_depo.models import (
+    DepoItem,
+    DepoRecord,
     Equipment,
     EquipmentList,
     EquipmentListItem,
     EquipmentLocation,
     MaintenancePlan,
+    WorkOrder,
 )
-from ephios_vehicles.models import Booking, BookingType, DriveType, Vehicle, VehicleBooking
-from ephios_vehicles.views.drive import DriveEndView
+from ephios_depo.signals import open_work_order
+
+try:
+    from ephios_deviations.models import DeviationType
+except ImportError:
+    DeviationType = None
+
+try:
+    from ephios_vehicles.models import Booking, BookingType, DriveType, Vehicle, VehicleBooking
+    from ephios_vehicles.views.drive import DriveEndView
+except ImportError:
+    Booking = BookingType = DriveType = Vehicle = VehicleBooking = DriveEndView = None
 
 LOCAL_PLUGINS = (
     "ephios_depo",
     "ephios_deviations",
-    "ephios_resourcekits",
     "ephios_vehicles",
 )
 
 PERMISSIONS = {
     "manage_equipment": "depo.manage_equipment",
-    "view_equipment": "resourcekits.view_equipment",
-    "change_equipment": "resourcekits.change_equipment",
-    "view_equipment_list": "resourcekits.view_equipment_list",
+    "view_equipment": "depo.view_equipment",
+    "change_equipment": "depo.change_equipment",
+    "view_equipment_list": "depo.view_equipment_list",
     "add_vehicle_log": "vehicles.add_vehicle_log",
 }
 
@@ -71,9 +84,9 @@ MAINTENANCE = {
 DRIVING_GRANTS = (
     "vehicles.view_vehicle",
     "vehicles.add_vehicle_log",
-    "resourcekits.view_equipment",
-    "resourcekits.change_equipment",
-    "resourcekits.view_equipment_list",
+    "depo.view_equipment",
+    "depo.change_equipment",
+    "depo.view_equipment_list",
     "vehicles.add_booking",
     "vehicles.view_booking",
     "depo.manage_equipment",
@@ -107,61 +120,63 @@ def enable_plugins(test=None):
 
 
 def seed_default_types():
-    """Seed standard booking, driving, and deviation types and link internal preferences."""
-    booking_type, _ = BookingType.objects.get_or_create(
-        name="Booking",
-        driving=False,
-        defaults={"color": "#014065"},
-    )
-    BookingType.objects.get_or_create(
-        name="Unavailable",
-        driving=False,
-        defaults={"color": "#990226", "makes_unavailable": True},
-    )
-    maintenance_type, _ = BookingType.objects.get_or_create(
-        name="Maintenance",
-        driving=False,
-        defaults={"color": "#dbb006", "in_maintenance": True, "makes_unavailable": True},
-    )
-    DriveType.objects.get_or_create(
-        name="Course",
-        driving=True,
-        defaults={"icon": "graduation-cap"},
-    )
-    DriveType.objects.get_or_create(
-        name="First aid duty",
-        driving=True,
-        defaults={"icon": "shield-alt"},
-    )
-    sar_type, _ = DriveType.objects.get_or_create(
-        name="SAR MISSION",
-        driving=True,
-        defaults={"icon": "satellite-dish"},
-    )
-    depot_type, _ = DeviationType.objects.get_or_create(
-        title="Equipment and materials",
-        defaults={
-            "equipment_field": DeviationType.FieldMode.OPTIONAL,
-            "packing_plan_field": DeviationType.FieldMode.OPTIONAL,
-            "vehicle_field": DeviationType.FieldMode.HIDDEN,
-        },
-    )
-    vehicle_type, _ = DeviationType.objects.get_or_create(
-        title="Vehicle (car, ATV, trailers)",
-        defaults={
-            "equipment_field": DeviationType.FieldMode.HIDDEN,
-            "packing_plan_field": DeviationType.FieldMode.HIDDEN,
-            "vehicle_field": DeviationType.FieldMode.OPTIONAL,
-        },
-    )
-    DeviationType.objects.get_or_create(title="Building")
-
+    """Seed standard booking, driving, and deviation types when optional plugins are installed."""
     preferences = global_preferences_registry.manager()
-    preferences["internal__vehicles_shift_booking_type"] = str(booking_type.pk)
-    preferences["internal__vehicles_inspection_booking_type"] = str(maintenance_type.pk)
-    preferences["internal__vehicles_sar_drive_type"] = str(sar_type.pk)
-    preferences["internal__depo_depot_deviation_type"] = str(depot_type.pk)
-    preferences["internal__depo_vehicle_deviation_type"] = str(vehicle_type.pk)
+    depot_type = vehicle_type = None
+    if BookingType is not None and DriveType is not None and django_apps.is_installed("ephios_vehicles"):
+        booking_type, _ = BookingType.objects.get_or_create(
+            name="Booking",
+            driving=False,
+            defaults={"color": "#014065"},
+        )
+        BookingType.objects.get_or_create(
+            name="Unavailable",
+            driving=False,
+            defaults={"color": "#990226", "makes_unavailable": True},
+        )
+        maintenance_type, _ = BookingType.objects.get_or_create(
+            name="Maintenance",
+            driving=False,
+            defaults={"color": "#dbb006", "in_maintenance": True, "makes_unavailable": True},
+        )
+        DriveType.objects.get_or_create(
+            name="Course",
+            driving=True,
+            defaults={"icon": "graduation-cap"},
+        )
+        DriveType.objects.get_or_create(
+            name="First aid duty",
+            driving=True,
+            defaults={"icon": "shield-alt"},
+        )
+        sar_type, _ = DriveType.objects.get_or_create(
+            name="SAR MISSION",
+            driving=True,
+            defaults={"icon": "satellite-dish"},
+        )
+        preferences["internal__vehicles_shift_booking_type"] = str(booking_type.pk)
+        preferences["internal__vehicles_inspection_booking_type"] = str(maintenance_type.pk)
+        preferences["internal__vehicles_sar_drive_type"] = str(sar_type.pk)
+    if DeviationType is not None and django_apps.is_installed("ephios_deviations"):
+        depot_type, _ = DeviationType.objects.get_or_create(
+            title="Equipment and materials",
+            defaults={
+                "equipment_field": DeviationType.FieldMode.OPTIONAL,
+                "packing_plan_field": DeviationType.FieldMode.OPTIONAL,
+                "vehicle_field": DeviationType.FieldMode.HIDDEN,
+            },
+        )
+        vehicle_type, _ = DeviationType.objects.get_or_create(
+            title="Vehicle (car, ATV, trailers)",
+            defaults={
+                "equipment_field": DeviationType.FieldMode.HIDDEN,
+                "packing_plan_field": DeviationType.FieldMode.HIDDEN,
+                "vehicle_field": DeviationType.FieldMode.OPTIONAL,
+            },
+        )
+        DeviationType.objects.get_or_create(title="Building")
+        preferences["internal__depo_depot_deviation_type"] = str(depot_type.pk)
+        preferences["internal__depo_vehicle_deviation_type"] = str(vehicle_type.pk)
     cache.clear()
     return depot_type, vehicle_type
 
@@ -294,7 +309,7 @@ class CheckoutTestCase(TestCase):
         DepoRecord.objects.set_packed(drive, [self.bag.pk, self.stretcher.pk])
         if end:
             drive.end()
-        return DepoRecord.objects.get(drive=drive)
+        return DepoRecord.objects.get(drive_id=drive.pk)
 
     def by_hand(self, *pieces, purpose="Kurs", drive=None, plans=()):
         chosen = (
@@ -323,9 +338,7 @@ class CheckoutTestCase(TestCase):
         return reverse("depo:checkout_detail", args=[checkout.pk])
 
     def check_in(self, checkout, pieces=None):
-        pieces = pieces or [
-            item.equipment for item in checkout.items.out().select_related("equipment")
-        ]
+        pieces = pieces or [item.equipment for item in checkout.items.out()]
         self.client.post(
             reverse("depo:checkin"),
             {
@@ -409,7 +422,7 @@ class DrivingTestCase(TestCase):
 
     def check_out(self, plan=True):
         if plan:
-            self.client.post(reverse("resourcekits:equipmentlist_list"), {"plans": [self.plan.pk]})
+            self.client.post(reverse("depo:equipmentlist_list"), {"plans": [self.plan.pk]})
         return self.client.post(reverse("depo:booking_packing"), {"packed": [self.equipment.pk]})
 
     def end(self, **payload):
@@ -429,7 +442,7 @@ class DrivingTestCase(TestCase):
         return self.client.post(reverse("depo:checkin_control_summary", args=[control.pk]))
 
     def checkout_of(self, drive):
-        return DepoRecord.objects.get(drive=drive)
+        return DepoRecord.objects.get(drive_id=drive.pk)
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=["testserver"])
@@ -588,3 +601,98 @@ class ConcurrencyTestCase(TransactionTestCase):
         return DriveEndView.as_view()(
             self.request(user, "vehicles:drive_end", mileage="100", fuel="50")
         ).status_code
+
+
+@override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=["testserver"])
+class ResourcekitsTestCase(TestCase):
+    def setUp(self):
+        super().setUp()
+        enable_plugins(self)
+        self.client.cookies[django_settings.LANGUAGE_COOKIE_NAME] = "en"
+
+
+class InventoryTestCase(ResourcekitsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = UserProfile.objects.create(
+            email="stock@example.test",
+            display_name="Stock",
+            is_superuser=True,
+            preferred_language="en",
+        )
+        self.equipment = Equipment.objects.create(
+            title="Batteries", amount=10, location=EquipmentLocation.objects.create(name="Store")
+        )
+
+
+class SharedResourceTestCase(ResourcekitsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = UserProfile.objects.create(
+            email="planner@example.test",
+            display_name="Planner",
+            is_superuser=True,
+            preferred_language="en",
+        )
+        self.event = Event.all_objects.create(
+            title="Exercise", active=True, type=EventType.objects.create(title="Training")
+        )
+        self.now = timezone.now()
+        self.equipment = Equipment.objects.create(
+            title="Radio", amount=3, location=EquipmentLocation.objects.create(name="Store")
+        )
+        self.packing = EquipmentList.objects.create(name="Packing", kind=EquipmentList.PACKING)
+        EquipmentListItem.objects.create(equipment_list=self.packing, equipment=self.equipment)
+
+    def shift(self, start, end):
+        return Shift.objects.create(
+            event=self.event,
+            meeting_time=self.now + timedelta(hours=start),
+            start_time=self.now + timedelta(hours=start),
+            end_time=self.now + timedelta(hours=end),
+        )
+
+
+class CapabilityTestCase(ResourcekitsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = UserProfile.objects.create(
+            email="member@example.test",
+            display_name="Member",
+            is_active=True,
+            preferred_language="en",
+        )
+        self.group = Group.objects.create(name="Crew")
+        self.user.groups.add(self.group)
+        self.other = UserProfile.objects.create(
+            email="other@example.test",
+            display_name="Other",
+            is_active=True,
+            preferred_language="en",
+        )
+        self.client.force_login(self.user)
+
+        self.location = EquipmentLocation.objects.create(name="Shelf A")
+        self.equipment = Equipment.objects.create(title="Radio", amount=4, location=self.location)
+        self.plan = EquipmentList.objects.create(name="Aksjon", kind=EquipmentList.PACKING)
+        self.item = EquipmentListItem.objects.create(
+            equipment_list=self.plan, equipment=self.equipment
+        )
+        self.now = timezone.now()
+
+    def grant(self, *permissions, obj=None):
+        for permission in permissions:
+            assign_perm(permission, self.group, obj)
+
+    def revoke(self, *permissions, obj=None):
+        for permission in permissions:
+            remove_perm(permission, self.group, obj)
+
+    def assertAllowed(self, response):
+        self.assertIn(response.status_code, (200, 302), response.status_code)
+
+    def assertRefused(self, response):
+        self.assertEqual(response.status_code, 403, response.status_code)
+
+    def assertHidden(self, response):
+        self.assertEqual(response.status_code, 404, response.status_code)

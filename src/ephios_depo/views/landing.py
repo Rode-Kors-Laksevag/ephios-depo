@@ -3,7 +3,6 @@ from django.urls import reverse, reverse_lazy
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import RedirectView, TemplateView
 
-from ephios.core.plugins import is_receiver_path_enabled
 from ephios.extra.mixins import CustomPermissionRequiredMixin
 
 DEPO_PERMISSIONS = (
@@ -22,19 +21,18 @@ def depot_action_buttons(user):
             "icon": "fa-warehouse",
             "url": reverse_lazy("depo:index"),
         })
-    if is_receiver_path_enabled("ephios_resourcekits"):
-        if user.has_perm("resourcekits.view_equipment"):
-            buttons.append({
-                "label": _("Equipment"),
-                "icon": "fa-boxes",
-                "url": reverse_lazy("resourcekits:equipment_list"),
-            })
-        if user.has_perm("resourcekits.view_equipment_list"):
-            buttons.append({
-                "label": _("Packing list"),
-                "icon": "fa-clipboard-list",
-                "url": reverse_lazy("resourcekits:equipmentlist_list"),
-            })
+    if user.has_perm("depo.view_equipment"):
+        buttons.append({
+            "label": _("Equipment"),
+            "icon": "fa-boxes",
+            "url": reverse_lazy("depo:equipment_list"),
+        })
+    if user.has_perm("depo.view_equipment_list"):
+        buttons.append({
+            "label": _("Packing list"),
+            "icon": "fa-clipboard-list",
+            "url": reverse_lazy("depo:equipmentlist_list"),
+        })
     return buttons
 
 

@@ -8,7 +8,7 @@ from guardian.shortcuts import assign_perm, remove_perm
 from ephios.core.models import UserProfile
 from ephios.modellogging.models import LogEntry
 from ephios_depo.models import DepoOrder
-from ephios_resourcekits.models import Equipment, EquipmentLocation
+from ephios_depo.models import Equipment, EquipmentLocation
 from tests.conftest import derived
 from tests.conftest import EquipmentOrderTestCase
 
@@ -295,14 +295,14 @@ class OrderPermissionTests(TestCase):
         assign_perm("depo.manage_equipment", self.group)
         order = self.order(self.equipment)
         self.assertEqual(self.listed(), [])
-        assign_perm("resourcekits.view_equipment", self.group)
+        assign_perm("depo.view_equipment", self.group)
         self.assertEqual(self.listed(), [order])
 
     def test_maintenance_approval_and_receipt_are_independent_group_capabilities(self):
         order = self.order(self.equipment)
         detail = reverse("depo:equipment_order_detail", args=[order.pk])
         assign_perm("depo.manage_equipment", self.group)
-        assign_perm("resourcekits.view_equipment", self.group)
+        assign_perm("depo.view_equipment", self.group)
         with self.assertRaises(PermissionDenied):
             order.decide(self.user, approved=True, positions=range(len(order.lines)))
         self.assertNotContains(self.client.get(detail), 'name="approved"')

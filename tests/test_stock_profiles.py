@@ -11,7 +11,7 @@ from guardian.shortcuts import assign_perm, remove_perm
 from ephios.core.models import UserProfile
 from ephios_depo.models import DepoItem, DepoOrder, DepoRecord
 from ephios_deviations.models import Deviation
-from ephios_resourcekits.models import (
+from ephios_depo.models import (
     Equipment,
     EquipmentList,
     EquipmentListItem,
@@ -38,28 +38,28 @@ PROFILES = {
         "vehicles.view_vehicle",
         "vehicles.add_vehicle_log",
         "depo.manage_equipment",
-        "resourcekits.view_equipment",
-        "resourcekits.change_equipment",
-        "resourcekits.view_equipment_list",
+        "depo.view_equipment",
+        "depo.change_equipment",
+        "depo.view_equipment_list",
     ),
     "depot": (
         "depo.manage_equipment",
-        "resourcekits.view_equipment",
-        "resourcekits.change_equipment",
-        "resourcekits.view_equipment_list",
+        "depo.view_equipment",
+        "depo.change_equipment",
+        "depo.view_equipment_list",
     ),
     "crew": (
         "vehicles.view_vehicle",
         "vehicles.add_vehicle_log",
         "depo.manage_equipment",
-        "resourcekits.view_equipment",
-        "resourcekits.view_equipment_list",
+        "depo.view_equipment",
+        "depo.view_equipment_list",
     ),
     "counter": (
         "depo.manage_equipment",
-        "resourcekits.view_equipment",
+        "depo.view_equipment",
     ),
-    "viewer": ("resourcekits.view_equipment", "resourcekits.view_equipment_list"),
+    "viewer": ("depo.view_equipment", "depo.view_equipment_list"),
     "receiver": ("depo.receive_equipment_order",),
 }
 
@@ -114,7 +114,7 @@ class ProfileTests(CheckoutTestCase):
         client.post(reverse("depo:booking_packing"), {"packed": [self.bag.pk]})
         drive = VehicleBooking.objects.drive_of(driver)
         drive.end()
-        checkout = drive.depo_records.active().first()
+        checkout = DepoRecord.objects.active().filter(drive_id=drive.pk).first()
         self.assertEqual(self.shelf(), (9, 4))
         self.assertEqual(client.get(reverse("depo:overview")).status_code, 200)
         self.assertEqual(client.get(self.detail(checkout)).status_code, 200)
@@ -186,7 +186,7 @@ class ProfileTests(CheckoutTestCase):
     def test_a_counter_writes_off_a_piece_that_did_not_come_back(self):
         checkout = self.drive_out()
         counter = profile("counter")
-        checkout.items.get(equipment=self.bag).bring_back(counter, lost=True)
+        checkout.items.filter(equipment=self.bag).get().bring_back(counter, lost=True)
         self.assertEqual(self.shelf(), (9, 3))
         self.assertFalse(checkout.items.out().filter(equipment=self.bag).exists())
         self.assertEqual(self.bag.history.first().actor, counter)
@@ -205,7 +205,7 @@ class ProfileTests(CheckoutTestCase):
         drive.set_plans([plan.pk])
         DepoRecord.objects.set_packed(drive, [self.bag.pk])
         drive.end()
-        return drive.depo_records.active().first()
+        return DepoRecord.objects.active().filter(drive_id=drive.pk).first()
 
     def beaten_to_it(self, driver):
         """The driver starts checking their SAR equipment in, and a counter checks it in first."""
@@ -269,7 +269,7 @@ class ProfileTests(CheckoutTestCase):
     def test_someone_who_is_neither_owner_nor_counter_cannot_check_equipment_in(self):
         checkout = self.drive_out()
         with self.assertRaises(PermissionDenied):
-            checkout.items.get(equipment=self.bag).bring_back(profile("viewer"))
+            checkout.items.filter(equipment=self.bag).get().bring_back(profile("viewer"))
         self.assertEqual(self.shelf(), (9, 3))
 
     def test_a_receiver_records_the_delivery_and_nothing_else(self):
@@ -331,7 +331,7 @@ class SimultaneousTests(TransactionTestCase):
         drive = start_sar(driver, Vehicle.objects.create(name=vehicle_name))
         DepoRecord.objects.set_packed(drive, [piece.pk for piece in pieces])
         drive.end()
-        return drive.depo_records.active().first()
+        return DepoRecord.objects.active().filter(drive_id=drive.pk).first()
 
     def test_a_driver_double_tapping_save_takes_the_equipment_once(self):
         driver = profile("driver")
@@ -414,7 +414,7 @@ class SimultaneousTests(TransactionTestCase):
         driver = profile("driver")
         start_sar(driver, Vehicle.objects.create(name="R1"))
         editor, packer = self.client_for(admin), self.client_for(driver)
-        edit = reverse("resourcekits:equipment_edit", args=[self.bag.pk])
+        edit = reverse("depo:equipment_edit", args=[self.bag.pk])
         form = {
             "title": "Akuttsekk",
             "location": self.location.pk,
