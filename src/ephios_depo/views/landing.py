@@ -3,8 +3,8 @@ from django.urls import reverse, reverse_lazy
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import RedirectView, TemplateView
 
+from ephios.core.plugins import is_receiver_path_enabled
 from ephios.extra.mixins import CustomPermissionRequiredMixin
-from ephios_depo._compat import buttons_for
 
 DEPO_PERMISSIONS = (
     "depo.manage_equipment",
@@ -13,35 +13,29 @@ DEPO_PERMISSIONS = (
 )
 
 
-DEPO_BUTTONS = [
-    {
-        "label": _("Depo control"),
-        "icon": "fa-warehouse",
-        "url": reverse_lazy("depo:index"),
-        "sort": 10,
-        "any_permissions": DEPO_PERMISSIONS,
-    },
-]
-
-# Stock-ephios fallback when core does not expose page_buttons (so /depo/ stays complete).
-RESOURCEKITS_FALLBACK_BUTTONS = [
-    {
-        "label": _("Equipment"),
-        "icon": "fa-boxes",
-        "url": reverse_lazy("resourcekits:equipment_list"),
-        "sort": 20,
-        "plugin": "ephios_resourcekits",
-        "permission": "resourcekits.view_equipment",
-    },
-    {
-        "label": _("Packing list"),
-        "icon": "fa-clipboard-list",
-        "url": reverse_lazy("resourcekits:equipmentlist_list"),
-        "sort": 30,
-        "plugin": "ephios_resourcekits",
-        "permission": "resourcekits.view_equipment_list",
-    },
-]
+def depot_action_buttons(user):
+    """Return the depot landing page action buttons available to ``user``."""
+    buttons = []
+    if any(user.has_perm(permission) for permission in DEPO_PERMISSIONS):
+        buttons.append({
+            "label": _("Depo control"),
+            "icon": "fa-warehouse",
+            "url": reverse_lazy("depo:index"),
+        })
+    if is_receiver_path_enabled("ephios_resourcekits"):
+        if user.has_perm("resourcekits.view_equipment"):
+            buttons.append({
+                "label": _("Equipment"),
+                "icon": "fa-boxes",
+                "url": reverse_lazy("resourcekits:equipment_list"),
+            })
+        if user.has_perm("resourcekits.view_equipment_list"):
+            buttons.append({
+                "label": _("Packing list"),
+                "icon": "fa-clipboard-list",
+                "url": reverse_lazy("resourcekits:equipmentlist_list"),
+            })
+    return buttons
 
 
 class LandingView(LoginRequiredMixin, TemplateView):
@@ -49,9 +43,7 @@ class LandingView(LoginRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         return super().get_context_data(
-            action_buttons=buttons_for(
-                self.request, "depo", DEPO_BUTTONS, fallback=RESOURCEKITS_FALLBACK_BUTTONS
-            ),
+            action_buttons=depot_action_buttons(self.request.user),
             **kwargs,
         )
 

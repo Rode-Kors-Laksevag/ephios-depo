@@ -1,7 +1,6 @@
 from datetime import UTC, datetime, timedelta
-from math import cos, radians
+from math import cos, isfinite, radians
 
-from django.conf import settings
 from django.db.models import Max, Min, Q
 from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
@@ -12,6 +11,7 @@ from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
+from dynamic_preferences.registries import global_preferences_registry
 
 from ephios.core.models import Notification
 from ephios.core.signals import (
@@ -20,23 +20,14 @@ from ephios.core.signals import (
     nav_link,
     periodic_signal,
     register_group_permission_fields,
+    settings_sections,
 )
-from ephios.extra.bootstrap import render_alert
+from ephios.core.views.settings import SETTINGS_MANAGEMENT_SECTION_KEY
 from ephios.extra.permissions import PermissionField
 from ephios.modellogging.log import update_log
 from ephios.modellogging.recorders import InstanceActionType
-from ephios_depo._compat import (
-    HTML_TYPE_FORM,
-    buttons_for,
-    geozone_position,
-    get_deviation_model,
-    get_deviation_type_model,
-    next_page,
-)
-from ephios_depo.dynamic_preferences_registry import (
-    DepotDeviationType,
-    VehicleDeviationType,
-)
+from ephios_depo.dynamic_preferences_registry import VehicleDeviationType
+from ephios_depo.integrations import get_deviation_model
 from ephios_depo.models import (
     DepoDeviationLink,
     DepoItem,
@@ -51,7 +42,7 @@ from ephios_depo.notifications import (
     VEHICLE_MAINTENANCE_PERMISSIONS,
     MaintenanceDueNotification,
 )
-from ephios_depo.views.landing import DEPO_BUTTONS, RESOURCEKITS_FALLBACK_BUTTONS
+from ephios_depo.views.landing import depot_action_buttons
 from ephios_depo.views.packing import PackingListView
 from ephios_resourcekits.models import MaintenancePlan
 from ephios_resourcekits.signals import (
@@ -62,18 +53,30 @@ from ephios_vehicles.models import Vehicle, VehicleTracker
 from ephios_vehicles.signals import maintenance_due
 
 PACKING_LIST = PackingListView.as_view()
-# The packing pages belong to the drive or check out being packed, not to the Depo section.
-PACKING_PAGES = {"booking_packing", "checkout_packing_list", "checkout_booking_packing"}
+# The packing and settings pages do not belong to the Depo top-level nav highlight.
+NON_DEPO_NAV_PAGES = {
+    "booking_packing",
+    "checkout_packing_list",
+    "checkout_booking_packing",
+    "settings",
+}
 DEPOT_VIEW_PERMISSIONS = ("depo.manage_equipment", "resourcekits.view_equipment")
 
 
 def geozone():
     """The configured home position and radius (default 300 m) each way, or None if unconfigured."""
-    position = geozone_position()
-    if position is None:
+    preferences = global_preferences_registry.manager()
+    raw_lat = (preferences.get("depo__geozone_latitude", no_cache=True) or "").strip()
+    raw_lon = (preferences.get("depo__geozone_longitude", no_cache=True) or "").strip()
+    if not raw_lat or not raw_lon:
         return None
-    latitude, longitude = position
-    radius_meters = getattr(settings, "DEPO_GEOZONE_RADIUS_METERS", 300)
+    try:
+        latitude, longitude = float(raw_lat), float(raw_lon)
+    except ValueError:
+        return None
+    if not (isfinite(latitude) and isfinite(longitude)):
+        return None
+    radius_meters = preferences.get("depo__geozone_radius_meters", no_cache=True) or 300
     north = radius_meters / 111_111.0
     east = north / max(cos(radians(latitude)), 1e-6)
     return Q(
@@ -89,7 +92,7 @@ def depo_css(sender, request, **kwargs):
 
 @receiver(nav_link, dispatch_uid="ephios_depo.signals.nav_link")
 def add_nav_link(sender, request, **kwargs):
-    if not buttons_for(request, "depo", DEPO_BUTTONS, fallback=RESOURCEKITS_FALLBACK_BUTTONS):
+    if not depot_action_buttons(request.user):
         return []
     return [
         {
@@ -98,8 +101,23 @@ def add_nav_link(sender, request, **kwargs):
             "active": bool(
                 request.resolver_match
                 and request.resolver_match.app_name == "depo"
-                and request.resolver_match.url_name not in PACKING_PAGES
+                and request.resolver_match.url_name not in NON_DEPO_NAV_PAGES
             ),
+        }
+    ]
+
+
+@receiver(settings_sections, dispatch_uid="ephios_depo.signals.settings_sections")
+def add_settings_section(sender, request, **kwargs):
+    if not request.user.is_staff:
+        return []
+    match = request.resolver_match
+    return [
+        {
+            "label": _("Depo"),
+            "url": reverse("depo:settings"),
+            "group": SETTINGS_MANAGEMENT_SECTION_KEY,
+            "active": bool(match and match.app_name == "depo" and match.url_name == "settings"),
         }
     ]
 
@@ -129,22 +147,6 @@ def group_permission_fields(sender, **kwargs):
             ),
         ),
     ]
-
-
-PAGE_AFTER = {
-    "sar_drive_started": "resourcekits:equipmentlist_list",
-    "drive_ended": "depo:overview",
-}
-
-
-def page_after(sender, request, after, **kwargs):
-    if after not in PAGE_AFTER or not request.user.has_perm("depo.manage_equipment"):
-        return None
-    return reverse(PAGE_AFTER[after])
-
-
-if next_page is not None:
-    next_page.connect(page_after, dispatch_uid="ephios_depo.signals.page_after")
 
 
 @receiver(packing_list_view, dispatch_uid="ephios_depo.signals.packing_list_view")
@@ -272,32 +274,6 @@ def report_vehicles(sender, **kwargs):
             text = _("The fuel level on {vehicle} is {fuel} %, the minimum level is {minimum} %.")
             title = _("Low fuel on {vehicle}")
             report_vehicle(vehicle, full, title, text, fuel=vehicle.fuel, minimum=limit)
-
-
-@receiver(
-    insert_html,
-    sender=HTML_TYPE_FORM,
-    dispatch_uid="ephios_depo.signals.deviation_type_warning",
-)
-def deviation_type_warning(sender, request, object, **kwargs):
-    DeviationType = get_deviation_type_model()
-    if (
-        DeviationType is not None
-        and isinstance(object, DeviationType)
-        and object
-        in (
-            DepotDeviationType.get_value(),
-            VehicleDeviationType.get_value(),
-        )
-    ):
-        return render_alert(
-            _(
-                "This category is used by automatic deviations. We advise to not change its meaning."
-            ),
-            "warning",
-            dismissible=False,
-        )
-    return ""
 
 
 @receiver(

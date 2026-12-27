@@ -1,11 +1,39 @@
 {% extends "depo/base.html" %}
 {% load i18n %}
+{% load ephios_crispy %}
 {% load depo_extras %}
 
 {% block title %}{% translate "Depo Control" %}{% endblock %}
 
 {% block header %}
-    {% include "depo/fragments/filter_header.html" with title=_("Depo Control") %}
+    <div class="page-header">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <h1 class="mb-0">{% translate "Depo Control" %}</h1>
+            <button class="btn btn-outline-primary btn-sm" type="button" data-bs-toggle="collapse"
+                    data-bs-target="#filter-collapse" aria-expanded="false" aria-controls="filter-collapse">
+                {% translate "Filter" %}
+            </button>
+        </div>
+        <form method="get" id="filter-form">
+            <div id="filter-collapse" class="row collapse{% if filter_form.is_bound %} show{% endif %}">
+                <div class="col-6 col-md-4 col-lg-3">
+                    {% crispy_field filter_form.search_type show_labels=True %}
+                    {% crispy_field filter_form.query show_labels=False %}
+                </div>
+                {% crispy_field filter_form.kinds wrapper_class="col-6 col-md-4 col-lg-3 d-flex flex-column" show_labels=True %}
+                <div class="col-6 col-md-4 col-lg-3">
+                    {% crispy_field filter_form.date_from %}
+                    {% crispy_field filter_form.date_to show_labels=False %}
+                </div>
+                <div class="mb-3 gap-3 col-6 col-md-12 col-lg-3 d-flex flex-column flex-md-row flex-lg-column justify-content-end justify-content-md-start justify-content-lg-end">
+                    <button type="submit" class="btn btn-primary">
+                        <span class="fa fa-funnel"></span> {% translate "Apply" %}
+                    </button>
+                    <a class="btn btn-secondary" href="?">{% translate "Reset" %}</a>
+                </div>
+            </div>
+        </form>
+    </div>
 {% endblock %}
 
 {% block page %}

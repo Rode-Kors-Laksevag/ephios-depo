@@ -14,7 +14,7 @@ from django.views.generic import DetailView, FormView, ListView, TemplateView, U
 
 from ephios.extra.csp import csp_allow_unsafe_eval
 from ephios.extra.mixins import CustomPermissionRequiredMixin
-from ephios_depo._compat import get_deviation_model
+from ephios_depo.integrations import get_deviation_model
 from ephios_depo.forms import (
     CheckoutForm,
     ControlHistoryFilterForm,

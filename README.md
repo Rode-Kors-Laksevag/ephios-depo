@@ -45,10 +45,12 @@ Assign permissions via ephios group settings:
 - **Can perform a depo control** (`depo.manage_equipment`) — Access depot overview, controls, check-outs, check-ins, maintenance runs, and history.
 - **Can manage equipment orders** (`depo.approve_equipment_order`, `depo.receive_equipment_order`) — Approve, reject, update expected dates, and record deliveries for equipment orders.
 
-### Optional Settings
+### Settings
 
-- **`DEPO_GEOZONE_POSITION`** (optional `(latitude, longitude)` tuple, e.g. `(59.91, 10.75)`): Home base coordinates used by the periodic vehicle geozone & low-fuel monitor when `ephios-deviations` is enabled. Also checks `ORGANIZATION["position"]` as a fallback; if unset, geozone deviation reporting is safely skipped.
-- **`DEPO_GEOZONE_RADIUS_METERS`** (optional number, default `300`): Half-width of the geozone box in meters.
+All runtime settings are configured directly in the stock ephios Settings UI under **Settings → Management → Depo** (backed by `django-dynamic-preferences`) — no `settings.py` edits are required:
+
+- **Depot geozone latitude & longitude** (`depo__geozone_latitude`, `depo__geozone_longitude`, optional): Home base coordinates in decimal degrees used by the periodic vehicle geozone and low-fuel monitor when `ephios-deviations` is enabled. Leave empty to disable automatic geozone deviation reporting.
+- **Depot geozone radius (meters)** (`depo__geozone_radius_meters`, default `300`): Half-width of the home base geozone box in meters.
 - **Deviation category preferences** (when `ephios-deviations` is enabled): `internal__depo_depot_deviation_type` and `internal__depo_vehicle_deviation_type` store the optional `DeviationType` primary keys pre-selected for automatic depot and vehicle deviations.
 
 ## Development & Testing

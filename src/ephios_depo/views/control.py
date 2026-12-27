@@ -16,7 +16,7 @@ from django.utils.translation import gettext_lazy as _
 from django.views.generic import FormView, TemplateView, UpdateView
 
 from ephios.extra.mixins import CustomPermissionRequiredMixin, PluginFormMixin
-from ephios_depo._compat import get_deviation_model
+from ephios_depo.integrations import get_deviation_model
 from ephios_depo.dynamic_preferences_registry import (
     DepotDeviationType,
     VehicleDeviationType,

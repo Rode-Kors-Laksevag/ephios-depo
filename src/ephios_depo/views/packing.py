@@ -4,7 +4,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import Http404
 from django.shortcuts import redirect
-from django.urls import reverse, reverse_lazy
+from django.urls import reverse
 from django.utils.dateparse import parse_datetime
 from django.utils.decorators import method_decorator
 from django.utils.translation import gettext_lazy as _
@@ -12,7 +12,6 @@ from django.views.generic import TemplateView
 
 from ephios.core.plugins import is_receiver_path_enabled
 from ephios.extra.mixins import CustomPermissionRequiredMixin
-from ephios_depo._compat import next_page_url
 from ephios_depo.models import CHECKOUT_SESSION_KEY, DepoRecord
 from ephios_resourcekits.models import (
     Equipment,
@@ -135,17 +134,15 @@ class BookingPackingView(CustomPermissionRequiredMixin, TemplateView):
         if self.checkout:
             return self.take_out_by_hand(target, plans, list(packed))
         DepoRecord.objects.set_packed(target, packed)
-        default_next = reverse_lazy("resourcekits:equipmentlist_list")
         if is_receiver_path_enabled("ephios_vehicles"):
             if (
                 target.vehicle_id
                 and target.vehicle.type == Vehicle.BOAT
                 and request.user.has_perm("vehicles.add_vehicle_log")
             ):
-                default_next = reverse("vehicles:boat", args=[target.vehicle_id])
-            else:
-                default_next = reverse("vehicles:vehicle_list")
-        return redirect(next_page_url(request, "packed", default_next))
+                return redirect("vehicles:boat", target.vehicle_id)
+            return redirect("vehicles:vehicle_list")
+        return redirect("resourcekits:equipmentlist_list")
 
     def take_out_by_hand(self, pending, plans, equipment_ids):
         request = self.request

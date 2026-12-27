@@ -19,11 +19,9 @@ from ephios.modellogging.log import (
     update_log,
 )
 from ephios.modellogging.recorders import DerivedFieldsLogRecorder, InstanceActionType
-from ephios_depo._compat import (
+from ephios_depo.integrations import (
     deviations_installed,
-    foreign_key,
     get_deviation_model,
-    indexes,
 )
 from ephios_depo.dynamic_preferences_registry import DepotDeviationType
 from ephios_depo.notifications import EquipmentShortfallNotification
@@ -331,11 +329,35 @@ class DepoRecord(models.Model):
     flow = models.CharField(
         max_length=12, choices=Flow, default=Flow.CONTROL, verbose_name=_("Type")
     )
-    user = foreign_key(settings.AUTH_USER_MODEL, models.SET_NULL, "depo_records", _("Responsible"))
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_index=False,
+        related_name="depo_records",
+        verbose_name=_("Responsible"),
+    )
     # Check out only: the drive the equipment went out on; empty for one made by hand.
-    drive = foreign_key("vehicles.VehicleBooking", models.PROTECT, "depo_records", _("Drive"))
+    drive = models.ForeignKey(
+        "vehicles.VehicleBooking",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        db_index=False,
+        related_name="depo_records",
+        verbose_name=_("Drive"),
+    )
     # The vehicle chosen when equipment was checked out by hand, or the one a maintenance is of.
-    vehicle = foreign_key("vehicles.Vehicle", models.SET_NULL, "depo_records", _("Vehicle"))
+    vehicle = models.ForeignKey(
+        "vehicles.Vehicle",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_index=False,
+        related_name="depo_records",
+        verbose_name=_("Vehicle"),
+    )
     purpose = models.CharField(max_length=100, blank=True, verbose_name=_("Purpose"))
     started_at = models.DateTimeField(default=timezone.now, verbose_name=_("Started"))
     # When a run was completed, or when the last item of a check out came back.
@@ -352,10 +374,25 @@ class DepoRecord(models.Model):
     status = models.CharField(
         max_length=10, choices=OrderStatus, blank=True, verbose_name=_("Status")
     )
-    decided_by = foreign_key(settings.AUTH_USER_MODEL, models.SET_NULL, "+")
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_index=False,
+        related_name="+",
+    )
     decided_at = models.DateTimeField(null=True, blank=True)
     lines = models.JSONField(default=list)
-    record = foreign_key("self", models.SET_NULL, "+", _("Record"))
+    record = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_index=False,
+        related_name="+",
+        verbose_name=_("Record"),
+    )
 
     objects = DepoRecordManager()
 
@@ -385,7 +422,9 @@ class DepoRecord(models.Model):
         ]
         indexes = [
             models.Index(fields=["flow", "completed_at"], name="depocontrol_flow_idx"),
-            *indexes("depocontrol", "record", "user", "vehicle"),
+            models.Index(fields=["record"], name="depocontrol_record_idx"),
+            models.Index(fields=["user"], name="depocontrol_user_idx"),
+            models.Index(fields=["vehicle"], name="depocontrol_vehicle_idx"),
         ]
 
     def __str__(self):
@@ -757,14 +796,29 @@ class DepoDeviationLink(models.Model):
         verbose_name=_("Record"),
     )
     deviation_id = models.PositiveBigIntegerField()
-    equipment = foreign_key("resourcekits.Equipment", models.SET_NULL, "depo_deviation_links")
-    vehicle = foreign_key("vehicles.Vehicle", models.SET_NULL, "depo_deviation_links")
+    equipment = models.ForeignKey(
+        "resourcekits.Equipment",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_index=False,
+        related_name="depo_deviation_links",
+    )
+    vehicle = models.ForeignKey(
+        "vehicles.Vehicle",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_index=False,
+        related_name="depo_deviation_links",
+    )
 
     class Meta:
         indexes = [
             models.Index(fields=["record"], name="depodevlink_record_idx"),
             models.Index(fields=["deviation_id"], name="depodevlink_deviation_idx"),
-            *indexes("depodevlink", "equipment", "vehicle"),
+            models.Index(fields=["equipment"], name="depodevlink_equipment_idx"),
+            models.Index(fields=["vehicle"], name="depodevlink_vehicle_idx"),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -810,7 +864,15 @@ class DepoItem(models.Model):
     # Check out only: the contents its packing plans listed; None when it was taken on its own.
     contents = models.JSONField(null=True, blank=True)
     # Check in only: the checked-out item this piece brings back.
-    returns = foreign_key("self", models.SET_NULL, "returned_by", _("Returns"))
+    returns = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_index=False,
+        related_name="returned_by",
+        verbose_name=_("Returns"),
+    )
 
     objects = DepoItemQuerySet.as_manager()
 
@@ -825,7 +887,11 @@ class DepoItem(models.Model):
                 condition=models.Q(checked_in_at__isnull=True, returns__isnull=True),
             )
         ]
-        indexes = indexes("depocontrol_item", "record", "equipment", "returns")
+        indexes = [
+            models.Index(fields=["record"], name="depocontrol_item_record_idx"),
+            models.Index(fields=["equipment"], name="depocontrol_item_equipment_idx"),
+            models.Index(fields=["returns"], name="depocontrol_item_returns_idx"),
+        ]
 
     def __str__(self):
         return self.equipment.title
@@ -1127,10 +1193,38 @@ class WorkOrder(models.Model):
 
     objects = WorkOrderQuerySet.as_manager()
 
-    equipment = foreign_key(Equipment, models.CASCADE, "work_orders")
-    vehicle = foreign_key("vehicles.Vehicle", models.CASCADE, "work_orders")
-    plan = foreign_key(MaintenancePlan, models.SET_NULL, "work_orders")
-    record = foreign_key(DepoRecord, models.SET_NULL, "work_orders")
+    equipment = models.ForeignKey(
+        Equipment,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        db_index=False,
+        related_name="work_orders",
+    )
+    vehicle = models.ForeignKey(
+        "vehicles.Vehicle",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        db_index=False,
+        related_name="work_orders",
+    )
+    plan = models.ForeignKey(
+        MaintenancePlan,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_index=False,
+        related_name="work_orders",
+    )
+    record = models.ForeignKey(
+        DepoRecord,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_index=False,
+        related_name="work_orders",
+    )
     title = models.CharField(max_length=200, blank=True)
     due = models.DateField(null=True, blank=True)
 

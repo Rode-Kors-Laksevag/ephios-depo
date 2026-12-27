@@ -5,6 +5,7 @@ from ephios_depo.urls import urlpatterns
 
 PATHS = {
     "landing": ([], "/depo/"),
+    "settings": ([], "/depo/settings/"),
     "index": ([], "/depo/control/"),
     "overview": ([], "/depo/control/overview/"),
     "schedule": ([], "/depo/control/maintenance/"),
