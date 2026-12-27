@@ -7,17 +7,17 @@ from guardian.shortcuts import assign_perm, remove_perm
 
 from ephios.core.models import UserProfile
 from ephios.modellogging.models import LogEntry
-from ephios_depo.models import DepoOrder
-from ephios_depo.models import Equipment, EquipmentLocation
+from ephios_depot.models import DepotOrder
+from ephios_depot.models import Equipment, EquipmentLocation
 from tests.conftest import derived
 from tests.conftest import EquipmentOrderTestCase
 
 
 class EquipmentOrderTests(EquipmentOrderTestCase):
     def test_a_line_names_the_equipment_it_asks_for(self):
-        run = self.depo_run([{"id": f"{self.equipment.pk}", "reason": "2 bandages, 1 blanket"}])
+        run = self.depot_run([{"id": f"{self.equipment.pk}", "reason": "2 bandages, 1 blanket"}])
         equipment_order = run.create_equipment_order(self.user)
-        self.assertEqual(equipment_order.status, DepoOrder.Status.REQUESTED)
+        self.assertEqual(equipment_order.status, DepotOrder.Status.REQUESTED)
         self.assertEqual(equipment_order.reference, f"PO-{equipment_order.pk:04d}")
         self.assertEqual(
             equipment_order.lines,
@@ -32,22 +32,22 @@ class EquipmentOrderTests(EquipmentOrderTestCase):
         )
 
     def test_a_maintenance_that_asks_for_nothing_raises_no_order(self):
-        self.assertIsNone(self.depo_run([]).create_equipment_order(self.user))
-        self.assertFalse(DepoOrder.objects.exists())
+        self.assertIsNone(self.depot_run([]).create_equipment_order(self.user))
+        self.assertFalse(DepotOrder.objects.exists())
 
     def test_equipment_the_maintenance_did_not_cover_is_refused(self):
         other = Equipment.objects.create(
             title="Annen sekk", location=self.equipment.location, amount=1
         )
-        run = self.depo_run([
+        run = self.depot_run([
             {"id": f"{other.pk}", "title": "Annen sekk", "quantity": 1, "reason": "Missing"}
         ])
         with self.assertRaisesMessage(ValidationError, "Check the form and try again."):
             run.create_equipment_order(self.user)
-        self.assertFalse(DepoOrder.objects.exists())
+        self.assertFalse(DepotOrder.objects.exists())
 
     def test_the_orders_are_listed_and_read_back_one_by_one(self):
-        run = self.depo_run([
+        run = self.depot_run([
             {
                 "id": f"{self.equipment.pk}",
                 "title": "Akuttsekk",
@@ -56,7 +56,7 @@ class EquipmentOrderTests(EquipmentOrderTestCase):
             }
         ])
         equipment_order = run.create_equipment_order(self.user)
-        listed = self.client.get(reverse("depo:equipment_order_list"))
+        listed = self.client.get(reverse("depot:equipment_order_list"))
         self.assertEqual(list(listed.context["equipment_orders"]), [equipment_order])
         self.assertContains(listed, equipment_order.reference)
         self.assertNotContains(listed, run.reference)
@@ -66,11 +66,11 @@ class EquipmentOrderTests(EquipmentOrderTestCase):
         self.assertContains(listed, equipment_order.default_delivery.strftime("%d/%m"))
         self.assertContains(listed, "Expected delivery")
         self.assertContains(
-            listed, reverse("depo:equipment_order_detail", args=[equipment_order.pk])
+            listed, reverse("depot:equipment_order_detail", args=[equipment_order.pk])
         )
-        detail = self.client.get(reverse("depo:equipment_order_detail", args=[equipment_order.pk]))
+        detail = self.client.get(reverse("depot:equipment_order_detail", args=[equipment_order.pk]))
         self.assertContains(detail, equipment_order.reference)
-        self.assertContains(detail, reverse("depo:history_detail", args=[run.pk]))
+        self.assertContains(detail, reverse("depot:history_detail", args=[run.pk]))
         self.assertContains(detail, "B-13 Akuttsekk")
         self.assertContains(detail, "Low stock")
         self.assertNotContains(detail, "Low stock × 2")
@@ -78,14 +78,14 @@ class EquipmentOrderTests(EquipmentOrderTestCase):
 
 class EquipmentOrderDecisionTests(EquipmentOrderTestCase):
     def approved_order(self, order_items):
-        equipment_order = self.depo_run(order_items).create_equipment_order(self.user)
+        equipment_order = self.depot_run(order_items).create_equipment_order(self.user)
         equipment_order.decide(
             self.user, approved=True, positions=range(len(equipment_order.lines))
         )
         return equipment_order
 
     def test_an_order_is_decided_once_and_the_decision_is_recorded(self):
-        equipment_order = self.depo_run([
+        equipment_order = self.depot_run([
             {
                 "id": f"{self.equipment.pk}",
                 "title": "Akuttsekk",
@@ -97,7 +97,7 @@ class EquipmentOrderDecisionTests(EquipmentOrderTestCase):
             self.user, approved=True, positions=range(len(equipment_order.lines))
         )
         equipment_order.refresh_from_db()
-        self.assertEqual(equipment_order.status, DepoOrder.Status.APPROVED)
+        self.assertEqual(equipment_order.status, DepotOrder.Status.APPROVED)
         self.assertEqual(equipment_order.decided_by, self.user)
         self.assertIsNotNone(equipment_order.decided_at)
         self.assertEqual(
@@ -122,7 +122,7 @@ class EquipmentOrderDecisionTests(EquipmentOrderTestCase):
         equipment_order.refresh_from_db()
         self.assertEqual(self.equipment.amount, 2)
         self.assertIn("received_on", equipment_order.lines[0])
-        self.assertEqual(equipment_order.status, DepoOrder.Status.RECEIVED)
+        self.assertEqual(equipment_order.status, DepotOrder.Status.RECEIVED)
         self.assertFalse(self.equipment.history.exists())
 
     def test_the_history_reads_the_order_line_by_line(self):
@@ -130,7 +130,7 @@ class EquipmentOrderDecisionTests(EquipmentOrderTestCase):
             {"id": f"{self.equipment.pk}", "title": "Akuttsekk", "quantity": 2, "reason": "Low"}
         ])
         entries = LogEntry.objects.filter(
-            content_type=ContentType.objects.get_for_model(DepoOrder),
+            content_type=ContentType.objects.get_for_model(DepotOrder),
             content_object_id=equipment_order.pk,
         ).order_by("pk")
         self.assertEqual(
@@ -145,7 +145,7 @@ class EquipmentOrderDecisionTests(EquipmentOrderTestCase):
             self.assertNotIn(hidden, data)
 
     def test_an_order_nobody_approved_cannot_be_received(self):
-        equipment_order = self.depo_run([
+        equipment_order = self.depot_run([
             {
                 "id": f"{self.equipment.pk}",
                 "title": "Akuttsekk",
@@ -168,16 +168,16 @@ class EquipmentOrderDecisionTests(EquipmentOrderTestCase):
         receiver = UserProfile.objects.create(email="goods@example.test", display_name="Goods")
         with self.assertRaises(PermissionDenied):
             equipment_order.receive(receiver, [0])
-        assign_perm("depo.receive_equipment_order", receiver)
+        assign_perm("depot.receive_equipment_order", receiver)
         receiver = UserProfile.objects.get(pk=receiver.pk)
         equipment_order.receive(receiver, [0])
         equipment_order.refresh_from_db()
-        self.assertEqual(equipment_order.status, DepoOrder.Status.RECEIVED)
+        self.assertEqual(equipment_order.status, DepotOrder.Status.RECEIVED)
 
 
 class EquipmentOrderPageTests(EquipmentOrderTestCase):
     def completed_order(self):
-        run = self.depo_run([
+        run = self.depot_run([
             {
                 "id": f"{self.equipment.pk}",
                 "title": "Akuttsekk",
@@ -196,8 +196,8 @@ class EquipmentOrderPageTests(EquipmentOrderTestCase):
         with self.assertRaises(PermissionDenied):
             equipment_order.receive(receiver, [])
         equipment_order.refresh_from_db()
-        self.assertEqual(equipment_order.status, DepoOrder.Status.APPROVED)
-        assign_perm("depo.receive_equipment_order", receiver)
+        self.assertEqual(equipment_order.status, DepotOrder.Status.APPROVED)
+        assign_perm("depot.receive_equipment_order", receiver)
         receiver = UserProfile.objects.get(pk=receiver.pk)
         for selection in ([], [1], ["x"]):
             with self.assertRaises(ValidationError):
@@ -209,12 +209,12 @@ class EquipmentOrderPageTests(EquipmentOrderTestCase):
 
     def test_an_approver_moves_a_waiting_line_from_its_date(self):
         equipment_order = self.completed_order()
-        detail = reverse("depo:equipment_order_detail", args=[equipment_order.pk])
+        detail = reverse("depot:equipment_order_detail", args=[equipment_order.pk])
         self.assertContains(self.client.get(detail), 'name="expected_line" value="0"')
         self.client.post(detail, {"expected_line": "0", "expected": "2026-12-01"})
         self.client.post(detail, {"approved": "true", "line": ["0"]})
         equipment_order.refresh_from_db()
-        self.assertEqual(equipment_order.lines[0]["status"], DepoOrder.Status.APPROVED)
+        self.assertEqual(equipment_order.lines[0]["status"], DepotOrder.Status.APPROVED)
         self.assertEqual(equipment_order.lines[0]["expected"], "2026-12-01")
         self.client.post(detail, {"expected_line": "0", "expected": "2026-12-03"})
         for position in ("-1", "9", "x"):
@@ -224,7 +224,7 @@ class EquipmentOrderPageTests(EquipmentOrderTestCase):
 
     def test_approving_then_receiving_moves_the_order_on_from_its_page(self):
         equipment_order = self.completed_order()
-        detail = reverse("depo:equipment_order_detail", args=[equipment_order.pk])
+        detail = reverse("depot:equipment_order_detail", args=[equipment_order.pk])
         page = self.client.get(detail)
         self.assertContains(page, 'name="approved" value="true"')
         self.assertNotContains(page, "Record delivery")
@@ -241,24 +241,24 @@ class EquipmentOrderPageTests(EquipmentOrderTestCase):
             "Unable to complete this action.",
         )
         equipment_order.refresh_from_db()
-        self.assertEqual(equipment_order.status, DepoOrder.Status.APPROVED)
+        self.assertEqual(equipment_order.status, DepotOrder.Status.APPROVED)
         received = self.client.post(detail, {"line": ["0"]}, follow=True)
         self.assertNotContains(received, "alert-success")
         self.assertNotContains(received, "Record delivery")
         equipment_order.refresh_from_db()
-        self.assertEqual(equipment_order.status, DepoOrder.Status.RECEIVED)
+        self.assertEqual(equipment_order.status, DepotOrder.Status.RECEIVED)
         self.equipment.refresh_from_db()
         self.assertEqual(self.equipment.amount, 2)
 
     def test_a_rejected_order_says_so(self):
         equipment_order = self.completed_order()
-        detail = reverse("depo:equipment_order_detail", args=[equipment_order.pk])
+        detail = reverse("depot:equipment_order_detail", args=[equipment_order.pk])
         self.assertNotContains(
             self.client.post(detail, {"approved": "false", "line": ["0"]}, follow=True),
             "alert-success",
         )
         equipment_order.refresh_from_db()
-        self.assertEqual(equipment_order.status, DepoOrder.Status.REJECTED)
+        self.assertEqual(equipment_order.status, DepotOrder.Status.REJECTED)
 
 
 class OrderPermissionTests(TestCase):
@@ -271,7 +271,7 @@ class OrderPermissionTests(TestCase):
         self.equipment = Equipment.objects.create(title="Bag", location=self.location)
 
     def order(self, *equipment):
-        return DepoOrder.objects.create(
+        return DepotOrder.objects.create(
             user=self.user,
             lines=[
                 {
@@ -288,21 +288,21 @@ class OrderPermissionTests(TestCase):
 
     def listed(self):
         return list(
-            self.client.get(reverse("depo:equipment_order_list")).context["equipment_orders"]
+            self.client.get(reverse("depot:equipment_order_list")).context["equipment_orders"]
         )
 
     def test_orders_are_listed_to_whoever_may_see_the_equipment(self):
-        assign_perm("depo.manage_equipment", self.group)
+        assign_perm("depot.manage_equipment", self.group)
         order = self.order(self.equipment)
         self.assertEqual(self.listed(), [])
-        assign_perm("depo.view_equipment", self.group)
+        assign_perm("depot.view_equipment", self.group)
         self.assertEqual(self.listed(), [order])
 
     def test_maintenance_approval_and_receipt_are_independent_group_capabilities(self):
         order = self.order(self.equipment)
-        detail = reverse("depo:equipment_order_detail", args=[order.pk])
-        assign_perm("depo.manage_equipment", self.group)
-        assign_perm("depo.view_equipment", self.group)
+        detail = reverse("depot:equipment_order_detail", args=[order.pk])
+        assign_perm("depot.manage_equipment", self.group)
+        assign_perm("depot.view_equipment", self.group)
         with self.assertRaises(PermissionDenied):
             order.decide(self.user, approved=True, positions=range(len(order.lines)))
         self.assertNotContains(self.client.get(detail), 'name="approved"')
@@ -310,9 +310,9 @@ class OrderPermissionTests(TestCase):
             self.client.post(detail, {"approved": "true", "line": ["0"]}).status_code, 403
         )
         order.refresh_from_db()
-        self.assertEqual(order.status, DepoOrder.Status.REQUESTED)
-        remove_perm("depo.manage_equipment", self.group)
-        assign_perm("depo.approve_equipment_order", self.group)
+        self.assertEqual(order.status, DepotOrder.Status.REQUESTED)
+        remove_perm("depot.manage_equipment", self.group)
+        assign_perm("depot.approve_equipment_order", self.group)
         self.assertEqual(
             self.client.post(
                 detail, {"approved": "true", "confirm": "true", "line": ["0"]}
@@ -322,11 +322,11 @@ class OrderPermissionTests(TestCase):
         with self.assertRaises(PermissionDenied):
             order.receive(self.user, [])
         self.assertEqual(self.client.post(detail, {}).status_code, 403)
-        remove_perm("depo.approve_equipment_order", self.group)
-        assign_perm("depo.receive_equipment_order", self.group)
+        remove_perm("depot.approve_equipment_order", self.group)
+        assign_perm("depot.receive_equipment_order", self.group)
         self.assertEqual(self.client.post(detail, {"line": ["0"]}).status_code, 302)
         order.refresh_from_db()
-        self.assertEqual(order.status, DepoOrder.Status.RECEIVED)
+        self.assertEqual(order.status, DepotOrder.Status.RECEIVED)
         self.equipment.refresh_from_db()
         self.assertEqual(self.equipment.amount, 1)
 
@@ -338,7 +338,7 @@ class OrderWorkflowTests(TestCase):
             location=EquipmentLocation.objects.create(name="Order shelf"),
             amount=3,
         )
-        self.order = DepoOrder.objects.create(
+        self.order = DepotOrder.objects.create(
             lines=[
                 {
                     "equipment": self.equipment.pk,
@@ -350,28 +350,28 @@ class OrderWorkflowTests(TestCase):
                 }
             ]
         )
-        self.detail = reverse("depo:equipment_order_detail", args=[self.order.pk])
+        self.detail = reverse("depot:equipment_order_detail", args=[self.order.pk])
 
     def member(self, permission):
         user = UserProfile.objects.create(email=f"{permission}@example.test")
-        assign_perm(f"depo.{permission}", user)
+        assign_perm(f"depot.{permission}", user)
         self.client.force_login(user)
         return user
 
     def assert_order_workflow_visible(self):
-        self.assertContains(self.client.get(reverse("depo:landing")), reverse("depo:index"))
+        self.assertContains(self.client.get(reverse("depot:landing")), reverse("depot:index"))
         self.assertRedirects(
-            self.client.get(reverse("depo:index")), reverse("depo:equipment_order_list")
+            self.client.get(reverse("depot:index")), reverse("depot:equipment_order_list")
         )
         for url in (
-            reverse("depo:overview"),
-            reverse("depo:control_start"),
-            reverse("depo:history"),
+            reverse("depot:overview"),
+            reverse("depot:control_start"),
+            reverse("depot:history"),
         ):
             self.assertEqual(self.client.get(url).status_code, 403)
-        listed = self.client.get(reverse("depo:equipment_order_list"))
+        listed = self.client.get(reverse("depot:equipment_order_list"))
         self.assertEqual(list(listed.context["equipment_orders"]), [self.order])
-        self.assertNotContains(listed, reverse("depo:overview"))
+        self.assertNotContains(listed, reverse("depot:overview"))
         detail = self.client.get(self.detail)
         self.assertContains(detail, self.equipment.title)
         return detail
@@ -386,12 +386,12 @@ class OrderWorkflowTests(TestCase):
             302,
         )
         self.order.refresh_from_db()
-        self.assertEqual(self.order.status, DepoOrder.Status.APPROVED)
+        self.assertEqual(self.order.status, DepotOrder.Status.APPROVED)
 
     def test_receiver_can_read_and_receive_orders_without_maintenance_permission(self):
         self.member("receive_equipment_order")
-        self.order.status = DepoOrder.Status.APPROVED
-        self.order.lines[0]["status"] = DepoOrder.Status.APPROVED
+        self.order.status = DepotOrder.Status.APPROVED
+        self.order.lines[0]["status"] = DepotOrder.Status.APPROVED
         self.order.save(update_fields=["status", "lines"])
         detail = self.assert_order_workflow_visible()
         self.assertContains(detail, "Record delivery")
@@ -399,23 +399,23 @@ class OrderWorkflowTests(TestCase):
         self.assertEqual(self.client.post(self.detail, {"line": ["0"]}).status_code, 302)
         self.order.refresh_from_db()
         self.equipment.refresh_from_db()
-        self.assertEqual(self.order.status, DepoOrder.Status.RECEIVED)
+        self.assertEqual(self.order.status, DepotOrder.Status.RECEIVED)
         self.assertEqual(self.equipment.amount, 3)
 
     def test_receiving_without_a_selection_says_why(self):
         self.member("receive_equipment_order")
-        self.order.status = DepoOrder.Status.APPROVED
+        self.order.status = DepotOrder.Status.APPROVED
         self.order.save(update_fields=["status"])
         refused = self.client.post(self.detail, {}, follow=True)
         self.assertContains(refused, "Check the form and try again.")
         self.order.refresh_from_db()
-        self.assertEqual(self.order.status, DepoOrder.Status.APPROVED)
+        self.assertEqual(self.order.status, DepotOrder.Status.APPROVED)
 
     def test_revoking_order_permission_removes_the_page_list_and_detail(self):
         user = self.member("approve_equipment_order")
-        remove_perm("depo.approve_equipment_order", user)
-        self.assertNotContains(self.client.get(reverse("depo:landing")), reverse("depo:index"))
-        for url in (reverse("depo:index"), reverse("depo:equipment_order_list"), self.detail):
+        remove_perm("depot.approve_equipment_order", user)
+        self.assertNotContains(self.client.get(reverse("depot:landing")), reverse("depot:index"))
+        for url in (reverse("depot:index"), reverse("depot:equipment_order_list"), self.detail):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 403)
         self.assertEqual(

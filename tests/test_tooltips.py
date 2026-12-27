@@ -6,8 +6,8 @@ from django.template.loader import render_to_string
 from django.test import SimpleTestCase
 from django.utils import timezone
 
-from ephios_depo.models import DepoOrder
-from ephios_depo.templatetags.depo_extras import contents_tooltip, order_tooltip
+from ephios_depot.models import DepotOrder
+from ephios_depot.templatetags.depot_extras import contents_tooltip, order_tooltip
 
 
 class ContentsTooltipTests(SimpleTestCase):
@@ -24,7 +24,7 @@ class ContentsTooltipTests(SimpleTestCase):
 
     def test_the_order_date_says_what_it_is_and_how_the_lines_stand(self):
         item = '<img src=x onerror="alert(1)"> & blanket'
-        order = DepoOrder(
+        order = DepotOrder(
             started_at=timezone.now(),
             status="requested",
             lines=[
@@ -33,7 +33,7 @@ class ContentsTooltipTests(SimpleTestCase):
             ],
         )
         html = render_to_string(
-            "depo/fragments/order_date.html",
+            "depot/fragments/order_date.html",
             {"tooltip": order_tooltip(order), "count_date": order.delivery},
         )
         tooltip = unescape(re.search(r'title="([^"]*)"', html).group(1))

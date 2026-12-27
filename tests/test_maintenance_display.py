@@ -8,8 +8,8 @@ from django.utils.formats import date_format
 from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
-from ephios_depo.models import DepoRecord, MaintenancePlan
-from ephios_depo.models import Equipment, EquipmentLocation
+from ephios_depot.models import DepotRecord, MaintenancePlan
+from ephios_depot.models import Equipment, EquipmentLocation
 from tests.conftest import LOCAL_PLUGINS, only
 from tests.conftest import set_schedule, url_pk, weekly, weekly_until
 
@@ -17,7 +17,7 @@ from tests.conftest import set_schedule, url_pk, weekly, weekly_until
 class MaintenanceDisplayTests(TestCase):
     def setUp(self):
         self.user = UserProfile.objects.create(email="maintenance-reader@example.test")
-        for permission in ("depo.manage_equipment", "depo.view_equipment"):
+        for permission in ("depot.manage_equipment", "depot.view_equipment"):
             assign_perm(permission, self.user)
         self.client.force_login(self.user)
         dates = weekly(date(2026, 10, 1))
@@ -38,11 +38,11 @@ class MaintenanceDisplayTests(TestCase):
                 )
             },
         )
-        self.detail = reverse("depo:equipment_detail", args=[self.equipment.pk])
+        self.detail = reverse("depot:equipment_detail", args=[self.equipment.pk])
 
     def start_maintenance(self):
-        return DepoRecord.objects.start_run(
-            self.user, DepoRecord.Flow.MAINTENANCE, [self.equipment]
+        return DepotRecord.objects.start_run(
+            self.user, DepotRecord.Flow.MAINTENANCE, [self.equipment]
         )
 
     def assert_task(self, page):
@@ -56,18 +56,18 @@ class MaintenanceDisplayTests(TestCase):
         self.assertNotContains(page, f'name="{self.equipment.pk}-maintenance_title"')
 
     def test_task_is_readable_without_permission_to_edit_on_detail_and_execution(self):
-        self.assertFalse(self.user.has_perm("depo.change_equipment"))
+        self.assertFalse(self.user.has_perm("depot.change_equipment"))
         work_order = self.equipment.work_orders.get(record=None)
-        page = self.client.get(reverse("depo:work_order", args=[work_order.pk]))
+        page = self.client.get(reverse("depot:work_order", args=[work_order.pk]))
         self.assertContains(page, "Replace the battery")
         self.assertContains(page, "&lt;script&gt;unsafe()&lt;/script&gt;")
         self.assertContains(page, "Every week,")
         run = self.start_maintenance()
-        self.assert_task(self.client.get(reverse("depo:maintenance_control", args=[url_pk(run)])))
-        self.assertContains(self.client.get(reverse("depo:schedule")), "Replace the battery")
+        self.assert_task(self.client.get(reverse("depot:maintenance_control", args=[url_pk(run)])))
+        self.assertContains(self.client.get(reverse("depot:schedule")), "Replace the battery")
 
     def test_schedule_rows_show_the_task_as_the_equipment_subtitle(self):
-        page = self.client.get(reverse("depo:schedule"))
+        page = self.client.get(reverse("depot:schedule"))
         self.assertContains(
             page,
             '<span class="w-100 text-body-secondary text-break">Replace the battery</span>',
@@ -82,12 +82,12 @@ class MaintenanceDisplayTests(TestCase):
             '<div class="grid-action d-none d-lg-flex flex-column justify-content-center"></div>',
             html=True,
         )
-        DepoRecord.objects.create(flow=DepoRecord.Flow.CHECK_OUT, purpose="Kurs", user=self.user)
-        self.assertContains(self.client.get(reverse("depo:overview")), "grid-action", count=1)
+        DepotRecord.objects.create(flow=DepotRecord.Flow.CHECK_OUT, purpose="Kurs", user=self.user)
+        self.assertContains(self.client.get(reverse("depot:overview")), "grid-action", count=1)
 
     def test_ordinary_control_does_not_display_the_maintenance_task(self):
-        run = DepoRecord.objects.start_run(self.user, DepoRecord.Flow.CONTROL, [self.equipment])
-        page = self.client.get(reverse("depo:control", args=[url_pk(run)]))
+        run = DepotRecord.objects.start_run(self.user, DepotRecord.Flow.CONTROL, [self.equipment])
+        page = self.client.get(reverse("depot:control", args=[url_pk(run)]))
         self.assertNotContains(page, "Replace the battery")
         self.assertNotContains(page, "Check the seal.")
 
@@ -99,18 +99,18 @@ class MaintenanceDisplayTests(TestCase):
         set_schedule(
             self.equipment, maintenance_title="New task", maintenance_description="New instructions"
         )
-        page = self.client.get(reverse("depo:history_detail", args=[url_pk(run)]))
+        page = self.client.get(reverse("depot:history_detail", args=[url_pk(run)]))
         self.assert_task(page)
         self.assertNotContains(page, "New instructions")
 
     def test_equipment_detail_hides_maintenance_when_plugin_is_disabled_or_plan_removed(self):
-        with only(*[plugin for plugin in LOCAL_PLUGINS if plugin != "ephios_depo"]):
+        with only(*[plugin for plugin in LOCAL_PLUGINS if plugin != "ephios_depot"]):
             self.assertNotContains(self.client.get(self.detail), "Replace the battery")
         set_schedule(self.equipment, enabled=False)
         self.assertNotContains(self.client.get(self.detail), "Replace the battery")
 
-    def test_equipment_view_alone_does_not_expose_depo_instructions(self):
+    def test_equipment_view_alone_does_not_expose_depot_instructions(self):
         viewer = UserProfile.objects.create(email="equipment-only@example.test")
-        assign_perm("depo.view_equipment", viewer)
+        assign_perm("depot.view_equipment", viewer)
         self.client.force_login(viewer)
         self.assertNotContains(self.client.get(self.detail), "Replace the battery")

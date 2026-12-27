@@ -6,8 +6,8 @@ from django.utils import timezone
 from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
-from ephios_depo.forms import MaintenanceSettingsForm
-from ephios_depo.models import Equipment, EquipmentLocation
+from ephios_depot.forms import MaintenanceSettingsForm
+from ephios_depot.models import Equipment, EquipmentLocation
 from tests.conftest import MAINTENANCE, scheduled, set_schedule
 
 
@@ -23,7 +23,7 @@ class MaintenanceSettingsTests(TestCase):
 
     @property
     def url(self):
-        return reverse("depo:maintenance_settings", args=[scheduled(self.equipment).pk])
+        return reverse("depot:maintenance_settings", args=[scheduled(self.equipment).pk])
 
     def test_settings_form_commit_false_does_not_write(self):
         form = MaintenanceSettingsForm(instance=scheduled(self.equipment), data=MAINTENANCE)
@@ -51,7 +51,7 @@ class MaintenanceSettingsTests(TestCase):
             )
             plan = scheduled(self.equipment)
             original = (plan.maintenance_title, plan.maintenance_description, plan.next_due)
-            url = self.url if editing else reverse("depo:maintenance_add")
+            url = self.url if editing else reverse("depot:maintenance_add")
             page = self.client.get(url)
             for name in ("maintenance_title", "maintenance_description"):
                 self.assertIn("required", page.context["form"][name].as_widget())
@@ -86,7 +86,7 @@ class MaintenanceSettingsTests(TestCase):
         response = self.client.post(
             self.url, MAINTENANCE | {"maintenance_title": "Batteribytte"}, follow=True
         )
-        self.assertRedirects(response, reverse("depo:schedule"))
+        self.assertRedirects(response, reverse("depot:schedule"))
         piece = scheduled(self.equipment)
         self.assertEqual(
             (
@@ -113,7 +113,7 @@ class MaintenanceSettingsTests(TestCase):
     def test_a_shelf_is_on_the_schedule_only_once_somebody_puts_it_there(self):
         """A control reaches every shelf; the schedule is what comes up on its own."""
         self.assertFalse(scheduled(self.equipment).enabled)
-        add = reverse("depo:maintenance_add")
+        add = reverse("depot:maintenance_add")
         self.assertEqual(
             list(self.client.get(add).context["form"].fields["equipment"].queryset),
             [self.equipment],
@@ -122,7 +122,7 @@ class MaintenanceSettingsTests(TestCase):
         response = self.client.post(
             add, {"equipment": self.equipment.pk, **MAINTENANCE}, follow=True
         )
-        self.assertRedirects(response, reverse("depo:schedule"))
+        self.assertRedirects(response, reverse("depot:schedule"))
         self.equipment.refresh_from_db()
         self.assertTrue(scheduled(self.equipment).enabled)
         self.assertEqual(scheduled(self.equipment).next_due, date(2026, 10, 1))
@@ -142,7 +142,7 @@ class MaintenanceSettingsTests(TestCase):
 
     def test_removing_equipment_from_the_schedule_keeps_the_equipment(self):
         set_schedule(self.equipment, enabled=True)
-        remove = reverse("depo:maintenance_remove", args=[scheduled(self.equipment).pk])
+        remove = reverse("depot:maintenance_remove", args=[scheduled(self.equipment).pk])
         self.assertRegex(
             self.client.get(self.url).content.decode(),
             r'(?s)<a [^>]*>Back</a>\s*<a [^>]*btn-danger[^>]*>.*?Remove from maintenance</a>\s*<input type="submit" class="btn btn-primary float-end"',
@@ -157,7 +157,7 @@ class MaintenanceSettingsTests(TestCase):
             r'(?s)<a [^>]*>Back</a>\s*<button type="submit" class="btn btn-danger">Remove</button>',
         )
         response = self.client.post(remove, follow=True)
-        self.assertRedirects(response, reverse("depo:schedule"))
+        self.assertRedirects(response, reverse("depot:schedule"))
         self.equipment.refresh_from_db()
         self.assertFalse(scheduled(self.equipment).enabled)
 
@@ -199,7 +199,7 @@ class MaintenanceSettingsTests(TestCase):
 
     def test_a_piece_taken_off_maintenance_has_no_settings_to_save_or_remove(self):
         set_schedule(self.equipment, enabled=False)
-        remove = reverse("depo:maintenance_remove", args=[scheduled(self.equipment).pk])
+        remove = reverse("depot:maintenance_remove", args=[scheduled(self.equipment).pk])
         for url in (self.url, remove):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 404)
@@ -210,8 +210,8 @@ class MaintenanceSettingsTests(TestCase):
     def test_settings_are_saved_only_on_equipment_the_technician_may_change(self):
         set_schedule(self.equipment, enabled=True)
         technician = UserProfile.objects.create(email="looker@example.test")
-        assign_perm("depo.manage_equipment", technician)
-        assign_perm("depo.view_equipment", technician)
+        assign_perm("depot.manage_equipment", technician)
+        assign_perm("depot.view_equipment", technician)
         self.client.force_login(technician)
         self.assertEqual(self.client.get(self.url).status_code, 404)
         self.assertEqual(

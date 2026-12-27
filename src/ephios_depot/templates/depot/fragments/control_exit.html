@@ -1,0 +1,3 @@
+{% load static %}
+<input id="control_exit" value="{% url view.flow.route|add:'control' view.kwargs.pk %}?next=" type="hidden">
+<script nonce="{{ request.csp_nonce }}" type="text/javascript" src="{% static "depot/control_exit.js" %}?v=20261022"></script>

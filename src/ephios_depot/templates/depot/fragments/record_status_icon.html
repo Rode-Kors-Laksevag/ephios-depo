@@ -1,0 +1,15 @@
+{% load i18n %}
+{# A check out is only taken out; every other record shows what it found and ordered. #}
+{% if record.flow == "check_out" %}
+    {% if record.completed_at %}{% translate "Completed" as tip %}{% else %}{% translate "Checked out" as tip %}{% endif %}
+    {% include "depot/fragments/state_icon.html" with deviation=False order=False done=False %}
+{% else %}
+    {% with deviation=record.finding_count|default:record.has_linked_deviations order=record.order_items done=True %}
+        {% if record.flow == "maintenance" %}{% if record.passed %}{% translate "Passed" as tip %}{% else %}{% translate "Failed" as tip %}{% endif %}{% elif deviation %}{% translate "Failed" as tip %}{% elif record.flow == "check_in" %}{% translate "Checked in" as tip %}{% else %}{% translate "Passed" as tip %}{% endif %}
+        {% if record.flow == "maintenance" %}
+            {% include "depot/fragments/state_icon.html" with base="wrench" %}
+        {% else %}
+            {% include "depot/fragments/state_icon.html" %}
+        {% endif %}
+    {% endwith %}
+{% endif %}

@@ -5,9 +5,9 @@ from django.urls import reverse
 from django.utils import timezone
 
 from ephios.core.models import UserProfile
-from ephios_depo.forms import MaintenanceSettingsForm
-from ephios_depo.models import DepoItem, DepoRecord, change_schedule
-from ephios_depo.models import Equipment, EquipmentLocation
+from ephios_depot.forms import MaintenanceSettingsForm
+from ephios_depot.models import DepotItem, DepotRecord, change_schedule
+from ephios_depot.models import Equipment, EquipmentLocation
 from tests.conftest import scheduled, set_schedule, weekly, weekly_until
 
 
@@ -29,14 +29,14 @@ class MaintenanceLifecycleTests(TestCase):
         )
         self.plan = scheduled(self.piece)
 
-    def complete(self, *, next_date=None, flow=DepoRecord.Flow.MAINTENANCE):
-        run = DepoRecord.objects.create(
+    def complete(self, *, next_date=None, flow=DepotRecord.Flow.MAINTENANCE):
+        run = DepotRecord.objects.create(
             user=self.user,
             flow=flow,
             results={str(self.piece.pk): "1"},
             next_dates={str(self.piece.pk): next_date.isoformat()} if next_date else {},
         )
-        DepoItem.objects.create(record=run, equipment=self.piece)
+        DepotItem.objects.create(record=run, equipment=self.piece)
         run.complete(self.user)
         run.refresh_from_db()
         self.piece.refresh_from_db()
@@ -48,10 +48,10 @@ class MaintenanceLifecycleTests(TestCase):
         self.complete()
         self.assertFalse(self.plan.enabled)
         self.assertIsNone(self.plan.next_due)
-        page = self.client.get(reverse("depo:maintenance_add"))
+        page = self.client.get(reverse("depot:maintenance_add"))
         self.assertIn(self.piece, page.context["form"].fields["equipment"].queryset)
         self.assertNotContains(
-            self.client.get(reverse("depo:schedule")), f'id="piece-{self.plan.pk}"'
+            self.client.get(reverse("depot:schedule")), f'id="piece-{self.plan.pk}"'
         )
 
     def test_finishing_the_last_repeat_retires_the_plan(self):
@@ -98,7 +98,7 @@ class MaintenanceLifecycleTests(TestCase):
         self.assertEqual(run.results[str(self.piece.pk)]["maintenance"], snapshot)
 
     def test_an_ordinary_control_does_not_complete_scheduled_maintenance(self):
-        run = self.complete(flow=DepoRecord.Flow.CONTROL)
+        run = self.complete(flow=DepotRecord.Flow.CONTROL)
         self.assertEqual(self.plan.next_due, self.today)
         self.assertTrue(self.plan.enabled)
         self.assertIsNone(run.results[str(self.piece.pk)]["maintenance"])

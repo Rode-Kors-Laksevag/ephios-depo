@@ -5,21 +5,21 @@ from django.utils import timezone
 from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
-from ephios_depo.models import DepoItem, DepoRecord
-from ephios_depo.models import Equipment, EquipmentList, EquipmentLocation
+from ephios_depot.models import DepotItem, DepotRecord
+from ephios_depot.models import Equipment, EquipmentList, EquipmentLocation
 from ephios_vehicles.models import Vehicle, VehicleBooking
 
 
-class DepoCheckoutTests(TestCase):
+class DepotCheckoutTests(TestCase):
     def setUp(self):
-        self.user = UserProfile.objects.create(email="depo@example.test", display_name="Depo")
-        for permission in ("depo.view_equipment", "depo.manage_equipment"):
+        self.user = UserProfile.objects.create(email="depot@example.test", display_name="Depot")
+        for permission in ("depot.view_equipment", "depot.manage_equipment"):
             assign_perm(permission, self.user)
         shelf = EquipmentLocation.objects.create(name="Store")
         self.radio = Equipment.objects.create(title="Radio", amount=5, location=shelf)
         self.bag = Equipment.objects.create(title="Bag", amount=2, location=shelf)
-        self.checkout = DepoRecord.objects.create(
-            flow=DepoRecord.Flow.CHECK_OUT, purpose="Kurs", user=self.user
+        self.checkout = DepotRecord.objects.create(
+            flow=DepotRecord.Flow.CHECK_OUT, purpose="Kurs", user=self.user
         )
 
     def take(self, *pieces, checkout=None):
@@ -44,7 +44,7 @@ class DepoCheckoutTests(TestCase):
         entry = self.radio.history.get()
         self.assertEqual(
             (entry.actor, entry.quantity_delta, entry.quantity_after, entry.notes),
-            (self.user, -1, 4, "Equipment checked out to Kurs (Depo)"),
+            (self.user, -1, 4, "Equipment checked out to Kurs (Depot)"),
         )
 
     def test_a_piece_already_out_on_the_checkout_is_not_taken_twice(self):
@@ -121,8 +121,8 @@ class DepoCheckoutTests(TestCase):
     def test_a_piece_can_be_taken_again_after_it_came_back(self):
         self.take(self.radio)
         self.bring_back_all(self.checkout)
-        other = DepoRecord.objects.create(
-            flow=DepoRecord.Flow.CHECK_OUT, purpose="Again", user=self.user
+        other = DepotRecord.objects.create(
+            flow=DepotRecord.Flow.CHECK_OUT, purpose="Again", user=self.user
         )
         self.take(self.radio, checkout=other)
         self.assertEqual(self.amounts()["Radio"], 4)
@@ -132,11 +132,11 @@ class DepoCheckoutTests(TestCase):
         drive = VehicleBooking.objects.create(
             vehicle=vehicle, current_driver=self.user, purpose="AKSJON"
         )
-        checkout = DepoRecord.objects.open_for_drive(self.user, drive)
+        checkout = DepotRecord.objects.open_for_drive(self.user, drive)
         self.assertEqual(
             (checkout.purpose, checkout.drive, checkout.responsible), ("AKSJON", drive, self.user)
         )
-        self.assertEqual(DepoRecord.objects.open_for_drive(self.user, drive), checkout)
+        self.assertEqual(DepotRecord.objects.open_for_drive(self.user, drive), checkout)
         self.take(self.radio, checkout=checkout)
         with self.assertRaisesMessage(
             ValidationError, "Check the equipment in once the drive has ended."
@@ -149,12 +149,12 @@ class DepoCheckoutTests(TestCase):
 
     def test_a_private_car_drive_names_its_check_out_after_what_it_drives_for(self):
         drive = VehicleBooking.objects.create(current_driver=self.user, location="2" * 150)
-        checkout = DepoRecord.objects.open_for_drive(self.user, drive)
+        checkout = DepotRecord.objects.open_for_drive(self.user, drive)
         self.assertEqual(checkout.purpose, "2" * 100)
 
     def test_a_control_covers_each_piece_with_one_plain_item(self):
-        run = DepoRecord.objects.start_run(
-            self.user, DepoRecord.Flow.CONTROL, [self.radio, self.bag]
+        run = DepotRecord.objects.start_run(
+            self.user, DepotRecord.Flow.CONTROL, [self.radio, self.bag]
         )
         self.assertEqual((run.flow, run.user, run.completed_at), ("control", self.user, None))
         self.assertEqual(
@@ -164,20 +164,20 @@ class DepoCheckoutTests(TestCase):
         self.assertEqual(self.amounts(), {"Radio": 5, "Bag": 2})
 
     def test_a_user_has_one_open_run_per_flow_but_several_maintenances(self):
-        DepoRecord.objects.start_run(self.user, DepoRecord.Flow.MAINTENANCE, [self.radio])
-        DepoRecord.objects.start_run(self.user, DepoRecord.Flow.CONTROL, [self.radio])
-        DepoRecord.objects.start_run(self.user, DepoRecord.Flow.MAINTENANCE, [self.bag])
+        DepotRecord.objects.start_run(self.user, DepotRecord.Flow.MAINTENANCE, [self.radio])
+        DepotRecord.objects.start_run(self.user, DepotRecord.Flow.CONTROL, [self.radio])
+        DepotRecord.objects.start_run(self.user, DepotRecord.Flow.MAINTENANCE, [self.bag])
         with self.assertRaises(IntegrityError):
-            DepoRecord.objects.start_run(self.user, DepoRecord.Flow.CONTROL, [self.bag])
-        self.assertEqual(DepoRecord.objects.filter(flow=DepoRecord.Flow.MAINTENANCE).count(), 2)
-        self.assertEqual(DepoItem.objects.filter(record__flow=DepoRecord.Flow.CONTROL).count(), 1)
+            DepotRecord.objects.start_run(self.user, DepotRecord.Flow.CONTROL, [self.bag])
+        self.assertEqual(DepotRecord.objects.filter(flow=DepotRecord.Flow.MAINTENANCE).count(), 2)
+        self.assertEqual(DepotItem.objects.filter(record__flow=DepotRecord.Flow.CONTROL).count(), 1)
 
     def test_a_check_in_returns_each_item_still_out_on_its_checkouts_and_counts_the_other_pieces(
         self,
     ):
         lamp = Equipment.objects.create(title="Lamp", amount=1, location=self.radio.location)
-        other = DepoRecord.objects.create(
-            flow=DepoRecord.Flow.CHECK_OUT, purpose="Again", user=self.user
+        other = DepotRecord.objects.create(
+            flow=DepotRecord.Flow.CHECK_OUT, purpose="Again", user=self.user
         )
         self.take(self.radio, self.bag)
         self.take(self.radio, checkout=other)
@@ -185,9 +185,9 @@ class DepoCheckoutTests(TestCase):
             self.checkout.items.filter(equipment=piece).get() for piece in (self.radio, self.bag)
         )
         other_item = other.items.get()
-        run = DepoRecord.objects.start_run(
+        run = DepotRecord.objects.start_run(
             self.user,
-            DepoRecord.Flow.CHECK_IN,
+            DepotRecord.Flow.CHECK_IN,
             Equipment.objects.all(),
             [self.checkout.pk, other.pk],
         )
@@ -207,13 +207,13 @@ class DepoCheckoutTests(TestCase):
         self.assertEqual(self.amounts(), {"Radio": 5, "Bag": 2})
 
     def test_a_check_in_only_returns_the_checkouts_it_was_given(self):
-        other = DepoRecord.objects.create(
-            flow=DepoRecord.Flow.CHECK_OUT, purpose="Again", user=self.user
+        other = DepotRecord.objects.create(
+            flow=DepotRecord.Flow.CHECK_OUT, purpose="Again", user=self.user
         )
         self.take(self.radio, self.bag)
         self.take(self.radio, checkout=other)
-        run = DepoRecord.objects.start_run(
-            self.user, DepoRecord.Flow.CHECK_IN, [self.radio, self.bag], [other.pk]
+        run = DepotRecord.objects.start_run(
+            self.user, DepotRecord.Flow.CHECK_IN, [self.radio, self.bag], [other.pk]
         )
         self.assertEqual(
             set(run.items.values_list("equipment_id", "returns")),

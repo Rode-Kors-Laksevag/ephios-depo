@@ -1,0 +1,45 @@
+{% extends "depot/base.html" %}
+{% load i18n %}
+
+{% block heading %}
+    {# A vehicle's page is for whoever may change vehicles, who is also who sets its maintenance. #}
+    {% if not work_order.vehicle_id or changeable %}
+        <div class="dropstart float-end">
+            <button class="btn" type="button" id="actionDropdownButton" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false"><i class="fas fa-ellipsis-v"></i></button>
+            <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="actionDropdownButton">
+                {% if work_order.vehicle_id %}
+                    <li><a class="dropdown-item" href="{{ work_order.vehicle.get_absolute_url }}"><span class="fas fa-{{ work_order.vehicle.icon }}"></span> {% translate "Vehicle" %}</a></li>
+                {% else %}
+                    <li><a class="dropdown-item" href="{% url 'depot:equipment_detail' work_order.equipment.pk %}"><span class="fas fa-box"></span> {% translate "Equipment" %}</a></li>
+                {% endif %}
+                {% if changeable and work_order.plan and not work_order.record %}
+                    <li><a class="dropdown-item" href="{% url 'depot:maintenance_settings' work_order.plan.pk %}"><span class="fas fa-wrench"></span> {% translate "Maintenance settings" %}</a></li>
+                {% endif %}
+            </ul>
+        </div>
+    {% endif %}
+    {{ view.flow.label }}
+{% endblock %}
+
+{% block subtitle %}<span class="me-1 badge text-bg-secondary">{{ work_order.reference }}</span>{% if work_order.record %}{% include "depot/fragments/byline.html" with person=work_order.record.responsible date=work_order.record.completed_at|default:work_order.record.started_at %}{% else %}{% include "depot/fragments/byline.html" with person=request.user %}{% endif %}{% endblock %}
+
+{% block page %}
+    <div class="row row-cols-1 row-cols-lg-2 g-3 mb-3">
+        {% if result %}
+            {% include "depot/fragments/result_card.html" %}
+        {% else %}
+            {% include "depot/fragments/equipment_card.html" %}
+        {% endif %}
+    </div>
+    <div class="mb-3">
+        <a class="btn btn-secondary action-navigate-back no-print" href="{% url 'depot:schedule' %}">{% translate "Back" %}</a>
+        {% if work_order.plan and startable %}
+            <form method="post" action="{% url 'depot:maintenance_select' %}" class="float-end">
+                {% csrf_token %}
+                <input type="hidden" name="plan" value="{{ work_order.plan.pk }}">
+                <input type="hidden" name="{% if work_order.vehicle_id %}vehicles{% else %}pieces{% endif %}" value="{{ work_order.subject_id }}">
+                <button type="submit" name="confirm" value="true" class="btn btn-primary"><span class="fas fa-clipboard-check" aria-hidden="true"></span> {% translate "Start maintenance" %}</button>
+            </form>
+        {% endif %}
+    </div>
+{% endblock %}

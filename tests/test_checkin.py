@@ -4,8 +4,8 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from ephios_depo.models import DepoItem, DepoRecord, DepoRecordQuerySet
-from ephios_depo.models import Equipment, EquipmentLocation
+from ephios_depot.models import DepotItem, DepotRecord, DepotRecordQuerySet
+from ephios_depot.models import Equipment, EquipmentLocation
 from ephios_vehicles.models import DriveType, VehicleBooking
 from tests.conftest import DrivingTestCase
 from tests.conftest import CheckoutTestCase, checkouts, checkouts_of, runs
@@ -16,7 +16,7 @@ class CheckInTests(CheckoutTestCase):
         checkout = self.drive_out()
         self.assertEqual(self.shelf(), (9, 3))
         response = self.check_in(checkout)
-        self.assertRedirects(response, reverse("depo:overview"), fetch_redirect_response=False)
+        self.assertRedirects(response, reverse("depot:overview"), fetch_redirect_response=False)
         self.assertEqual(self.shelf(), (10, 4))
         checkout.refresh_from_db()
         self.assertIsNotNone(checkout.completed_at)
@@ -40,7 +40,7 @@ class CheckInTests(CheckoutTestCase):
         checkout = self.drive_out()
         self.check_in(checkout)
         self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {"checkout": checkout.pk, "confirm": "true", "pieces": [self.bag.pk]},
         )
         self.assertFalse(runs().filter(completed_at=None).exists())
@@ -49,7 +49,7 @@ class CheckInTests(CheckoutTestCase):
     def test_the_control_expects_the_equipment_coming_back_on_the_shelf(self):
         checkout = self.drive_out()
         self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {
                 "checkout": [checkout.pk],
                 "confirm": "true",
@@ -66,14 +66,14 @@ class CheckInTests(CheckoutTestCase):
         Equipment.objects.filter(pk=self.stretcher.pk).update(location=other_shelf)
         bystander = Equipment.objects.create(title="Bandage", location=self.location, amount=5)
         checkout = self.drive_out()
-        start = self.client.post(reverse("depo:checkin"), {"checkout": checkout.pk})
+        start = self.client.post(reverse("depot:checkin"), {"checkout": checkout.pk})
         self.assertEqual(start.context["equipment"], [self.bag, self.stretcher])
         self.assertNotIn(bystander, start.context["equipment"])
         self.assertContains(start, "Select all")
         self.assertEqual(start.context["form"].initial, {})
-        self.assertContains(self.client.get(reverse("depo:control_start")), "Select all")
+        self.assertContains(self.client.get(reverse("depot:control_start")), "Select all")
         everything = self.client.post(
-            reverse("depo:checkin"), {"checkout": checkout.pk, "all": "1"}
+            reverse("depot:checkin"), {"checkout": checkout.pk, "all": "1"}
         )
         self.assertEqual(everything.context["equipment"], [self.bag, self.stretcher])
         self.assertEqual(everything.context["checkout_ids"], [checkout.pk])
@@ -82,39 +82,39 @@ class CheckInTests(CheckoutTestCase):
         self.assertFalse(runs().exists())
         self.assertEqual(self.shelf(), (9, 3))
         self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {"checkout": [checkout.pk], "confirm": "true", "pieces": selected},
         )
         control = runs().get()
         self.assertCountEqual(control.equipment.all(), [self.bag, self.stretcher])
         self.assertEqual(list(checkouts_of(control)), [checkout])
         self.assertIn(
-            bystander, self.client.get(reverse("depo:control_start")).context["equipment"]
+            bystander, self.client.get(reverse("depot:control_start")).context["equipment"]
         )
 
-    def test_check_in_with_nothing_to_check_in_never_opens_the_whole_depo(self):
+    def test_check_in_with_nothing_to_check_in_never_opens_the_whole_depot(self):
         checkout = self.drive_out()
         self.check_in(checkout)
         for params in ({}, {"checkout": checkout.pk}, {"checkout": "abc"}):
             self.assertRedirects(
-                self.client.post(reverse("depo:checkin"), params),
-                reverse("depo:overview"),
+                self.client.post(reverse("depot:checkin"), params),
+                reverse("depot:overview"),
                 fetch_redirect_response=False,
             )
 
     def test_check_in_and_check_out_have_their_own_pages(self):
-        self.assertEqual(reverse("depo:checkin"), "/depo/control/checkin/")
-        self.assertEqual(reverse("depo:checkout_start"), "/depo/control/checkout/")
+        self.assertEqual(reverse("depot:checkin"), "/depot/control/checkin/")
+        self.assertEqual(reverse("depot:checkout_start"), "/depot/control/checkout/")
 
     def test_a_check_out_and_a_check_in_leave_no_popup_behind(self):
         self.by_hand(self.bag)
-        self.assertNotContains(self.client.get(reverse("depo:overview")), 'id="messages"><div')
+        self.assertNotContains(self.client.get(reverse("depot:overview")), 'id="messages"><div')
         self.check_in(checkouts().get())
-        self.assertEqual(list(self.client.get(reverse("depo:overview")).context["messages"]), [])
+        self.assertEqual(list(self.client.get(reverse("depot:overview")).context["messages"]), [])
 
     def test_a_garbled_or_unknown_checkout_picked_for_a_control_is_left_out(self):
         checkout = self.drive_out()
-        start = reverse("depo:checkin")
+        start = reverse("depot:checkin")
         page = self.client.post(start, {"checkout": ["abc", "-1", str(checkout.pk)]})
         self.assertEqual(page.context["checkout_ids"], [checkout.pk])
         self.client.post(
@@ -128,10 +128,10 @@ class CheckInTests(CheckoutTestCase):
         self,
     ):
         checkout = self.drive_out(end=False)
-        start = reverse("depo:checkin")
+        start = reverse("depot:checkin")
         self.assertRedirects(
             self.client.post(start, {"checkout": checkout.pk}),
-            reverse("depo:overview"),
+            reverse("depot:overview"),
             fetch_redirect_response=False,
         )
         checkout.drive.end()
@@ -143,14 +143,14 @@ class CheckInTests(CheckoutTestCase):
     def test_a_crafted_check_in_of_a_running_drives_checkout_leaves_the_checkout_off_the_run(self):
         checkout = self.drive_out(end=False)
         self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {"checkout": [checkout.pk], "confirm": "true", "pieces": [self.bag.pk]},
         )
         self.assertFalse(runs().exists())
 
     def test_an_id_longer_than_any_real_id_sent_to_a_control_is_left_out(self):
         checkout = self.drive_out()
-        for url in ("depo:checkin", "depo:control_start"):
+        for url in ("depot:checkin", "depot:control_start"):
             for digits in (11, 30, 4400):
                 with self.subTest(url=url, digits=digits):
                     sent = {"checkout": ["9" * digits, str(checkout.pk)], "piece": "9" * digits}
@@ -159,7 +159,7 @@ class CheckInTests(CheckoutTestCase):
                     self.assertEqual(page.context["checkout_ids"], [checkout.pk])
                     self.assertEqual(page.context["piece_ids"], [])
         response = self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {
                 "checkout": ["9" * 4400, str(checkout.pk)],
                 "confirm": "true",
@@ -175,7 +175,7 @@ class CheckInTests(CheckoutTestCase):
         self.client.force_login(crew)
         self.assertEqual(self.client.get(self.detail(checkout)).status_code, 200)
         response = self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {"checkout": [checkout.pk], "confirm": "true", "pieces": [self.bag.pk]},
         )
         self.assertEqual(response.status_code, 200)
@@ -194,7 +194,7 @@ class CheckInTests(CheckoutTestCase):
         checkout = self.drive_out()
         self.check_in(checkout, [self.bag])
         response = self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {
                 "checkout": [checkout.pk],
                 "confirm": "true",
@@ -204,7 +204,7 @@ class CheckInTests(CheckoutTestCase):
         run = runs().get(completed_at=None)
         self.assertRedirects(
             response,
-            reverse("depo:checkin_control", args=[run.pk]),
+            reverse("depot:checkin_control", args=[run.pk]),
             fetch_redirect_response=False,
         )
         self.assertEqual(list(run.equipment), [self.stretcher])
@@ -214,13 +214,13 @@ class CheckInTests(CheckoutTestCase):
         checkout = checkouts().get()
         crew = self.member("manage_equipment", "view_equipment")
         first, second = (
-            DepoRecord.objects.start_run(user, DepoRecord.Flow.CHECK_IN, [self.bag], [checkout.pk])
+            DepotRecord.objects.start_run(user, DepotRecord.Flow.CHECK_IN, [self.bag], [checkout.pk])
             for user in (self.user, crew)
         )
         for run in (first, second):
             run.results = {str(self.bag.pk): "1"}
             run.save(update_fields=["results"])
-        returnable = DepoRecordQuerySet.returnable
+        returnable = DepotRecordQuerySet.returnable
         meanwhile = [first]
 
         def complete_meanwhile(records):
@@ -230,11 +230,11 @@ class CheckInTests(CheckoutTestCase):
             return returnable(records)
 
         with mock.patch.object(
-            DepoRecordQuerySet, "returnable", autospec=True, side_effect=complete_meanwhile
+            DepotRecordQuerySet, "returnable", autospec=True, side_effect=complete_meanwhile
         ):
             second.complete(crew)
         self.assertEqual(
-            [DepoRecord.objects.get(pk=run.pk).purpose for run in (first, second)], ["Kurs", ""]
+            [DepotRecord.objects.get(pk=run.pk).purpose for run in (first, second)], ["Kurs", ""]
         )
 
     def test_a_driver_without_the_right_to_check_in_may_not_open_their_own_checkout(self):
@@ -242,18 +242,18 @@ class CheckInTests(CheckoutTestCase):
         drive = VehicleBooking.objects.create(
             vehicle=self.vehicle, current_driver=driver, purpose="AKSJON", closed_at=timezone.now()
         )
-        checkout = DepoRecord.objects.create(
+        checkout = DepotRecord.objects.create(
             flow="check_out", drive=drive, purpose="AKSJON", user=driver
         )
-        DepoItem.objects.create(record=checkout, equipment=self.bag, checked_out_at=timezone.now())
+        DepotItem.objects.create(record=checkout, equipment=self.bag, checked_out_at=timezone.now())
         self.client.force_login(driver)
         self.assertEqual(self.client.get(self.detail(checkout)).status_code, 403)
-        self.assertEqual(self.client.get(reverse("depo:overview")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("depot:overview")).status_code, 403)
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=["testserver"])
 class DriveCheckInTests(DrivingTestCase):
-    def test_a_private_car_with_equipment_ends_and_leaves_the_equipment_to_depo_control(self):
+    def test_a_private_car_with_equipment_ends_and_leaves_the_equipment_to_depot_control(self):
         self.start(vehicle="", comment="Own Volvo")
         drive = VehicleBooking.objects.drive_of(self.user)
         self.check_out()
@@ -273,18 +273,18 @@ class DriveCheckInTests(DrivingTestCase):
         self.check_out(plan=False)
         theirs = self.checkout_of(VehicleBooking.objects.drive_of(other))
 
-        rows = self.client.get(reverse("depo:overview")).context["equipment_in_use"]
+        rows = self.client.get(reverse("depot:overview")).context["equipment_in_use"]
         self.assertEqual(set(rows), {mine, theirs})
 
-        # Ending the driving leaves the equipment in use until Depo Control checks it in.
+        # Ending the driving leaves the equipment in use until Depot Control checks it in.
         self.end()
-        rows = self.client.get(reverse("depo:overview")).context["equipment_in_use"]
+        rows = self.client.get(reverse("depot:overview")).context["equipment_in_use"]
         self.assertEqual(set(rows), {mine, theirs})
         self.client.force_login(self.user)
         self.check_in(theirs)
         self.assertFalse(theirs.items.out().exists())
         # What came back is no longer out, so it leaves the table.
-        rows = self.client.get(reverse("depo:overview")).context["equipment_in_use"]
+        rows = self.client.get(reverse("depot:overview")).context["equipment_in_use"]
         self.assertEqual(set(rows), {mine})
 
     def test_a_check_in_can_be_completed_by_someone_other_than_the_driver(self):
@@ -295,10 +295,10 @@ class DriveCheckInTests(DrivingTestCase):
         self.end(mileage=1050, fuel=70)
 
         self.client.force_login(other)
-        detail = self.client.get(reverse("depo:checkout_detail", args=[checkout.pk]))
+        detail = self.client.get(reverse("depot:checkout_detail", args=[checkout.pk]))
         self.assertContains(detail, self.equipment.title)
         response = self.check_in(checkout)
-        self.assertEqual(response["Location"], reverse("depo:overview"))
+        self.assertEqual(response["Location"], reverse("depot:overview"))
         checkout.refresh_from_db()
         self.assertFalse(checkout.items.out().exists())
         self.assertIsNotNone(checkout.completed_at)

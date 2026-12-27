@@ -1,0 +1,49 @@
+{% load i18n depot_extras %}
+{% firstof piece.title piece.name as piece_title %}
+<div class="col">
+    <div id="piece-{{ piece.pk }}{{ card_suffix }}" class="card h-100">
+        <div class="{% if lines is None %}card-body py-2{% else %}card-header{% endif %} d-flex align-items-center">
+            <div class="mannequin mannequin-{{ tone|default:"neutral" }} flex-shrink-0 d-flex align-items-center justify-content-center">
+                <span class="fas fa-{{ piece.icon|default:"box" }} fa-lg" aria-hidden="true"></span>
+            </div>
+            <div class="lh-1 ms-2 flex-grow-1">
+                <span class="fw-bold fs-3 text-break">{% if piece.location %}{{ piece.location }} {% endif %}{{ piece_title }}</span>
+                {% if status or status_template or piece.maintenance %}
+                    <br/><small class="fw-bold">{% if status_template %}{% include status_template %}{% elif status %}<span class="badge rounded-pill text-bg-{{ status_style|default:"secondary" }}">{{ status }}</span>{% endif %}
+                        {% if piece.maintenance %}<span class="badge rounded-pill text-bg-secondary">{{ piece.maintenance.maintenance_repeats|describe_text|default:_("Does not repeat") }}</span>{% endif %}</small>
+                {% endif %}
+            </div>
+            {% if pick %}
+                <input class="form-check-input ms-2 flex-shrink-0 cb-element depot-pick" type="checkbox" name="{{ pick }}" value="{{ piece.pk }}" id="pick-{{ pick_prefix }}-{{ piece.pk }}"{% if picked %} checked{% endif %}>
+                <label class="stretched-link" for="pick-{{ pick_prefix }}-{{ piece.pk }}">
+                    <span class="visually-hidden">{% blocktranslate with location=piece_title %}Select {{ location }}{% endblocktranslate %}</span>
+                </label>
+            {% endif %}
+        </div>
+        {% if piece.maintenance %}
+            <div class="card-body w-100">
+                <strong class="d-block text-break">{{ piece.maintenance.maintenance_title|default_if_none:"" }}</strong>
+                <div class="text-break">{{ piece.maintenance.maintenance_description|default_if_none:""|linebreaksbr }}</div>
+            </div>
+        {% endif %}
+        {% if lines or lines is not None and not piece.maintenance %}{% include "depot/fragments/content_list.html" %}{% endif %}
+        {% if comment %}<div class="card-body border-top"><strong class="d-block">{% translate "Comment" %}</strong><div class="text-break">{{ comment|linebreaksbr }}</div></div>{% endif %}
+        {% if card_body %}
+            <div class="card-body flex-grow-0 border-top">{% include card_body %}</div>
+        {% elif show_order_note and piece.ordered and not piece.maintenance %}
+            <div class="card-body flex-grow-0 border-top"><span class="text-break">{{ piece.order_reason }}</span></div>
+        {% endif %}
+        {% if card_footer %}
+            <div class="card-footer mt-auto d-flex flex-wrap gap-1">{% include card_footer %}</div>
+        {% elif show_links and piece.deviations or show_links and piece.orders %}
+            <div class="card-footer mt-auto d-flex flex-wrap gap-1">
+                {% for deviation in piece.deviations %}
+                    <a class="btn btn-secondary text-nowrap" href="{{ deviation.get_absolute_url }}">{% translate "View deviation" %}</a>
+                {% endfor %}
+                {% for order in piece.orders %}
+                    <a class="btn btn-secondary text-nowrap" href="{% url 'depot:equipment_order_detail' order.pk %}">{% translate "View order request" %}</a>
+                {% endfor %}
+            </div>
+        {% endif %}
+    </div>
+</div>

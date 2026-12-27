@@ -7,14 +7,14 @@ from django.utils import timezone
 from guardian.shortcuts import assign_perm
 
 from ephios.core.models import Event, EventType, UserProfile
-from ephios_depo.models import (
+from ephios_depot.models import (
     Equipment,
     EquipmentContent,
     EquipmentList,
     EquipmentListItem,
     EquipmentLocation,
 )
-from ephios_depo.views.equipmentlist import posted_ids
+from ephios_depot.views.equipmentlist import posted_ids
 
 from .conftest import ResourcekitsTestCase, SharedResourceTestCase
 
@@ -69,8 +69,8 @@ class PackingListTests(SharedResourceTestCase):
         member = UserProfile.objects.create(
             email="partial-packer@example.test", preferred_language="en"
         )
-        assign_perm("depo.view_equipment_list", member)
-        assign_perm("depo.change_equipment_list", member)
+        assign_perm("depot.view_equipment_list", member)
+        assign_perm("depot.change_equipment_list", member)
         self.packing.items.update(contents=[{"id": 1, "item": "Radio battery", "amount": "2"}])
         self.client.force_login(member)
         response = self.client.post(
@@ -136,18 +136,18 @@ class PackingListPageTests(ResourcekitsTestCase):
         for query in ("", "?manage=1"):
             with self.subTest(query=query):
                 page = self.client.get(
-                    reverse("depo:equipmentlist_detail", args=[self.packing.pk]) + query
+                    reverse("depot:equipmentlist_detail", args=[self.packing.pk]) + query
                 )
                 self.assertContains(page, ">Back</a>")
                 self.assertContains(page, 'id="actionDropdownButton"')
                 html = page.content.decode()
-                edit_url = reverse("depo:equipmentlist_edit", args=[self.packing.pk])
-                copy_url = f"{reverse('depo:equipmentlist_create')}?copy={self.packing.pk}"
-                delete_url = reverse("depo:equipmentlist_delete", args=[self.packing.pk])
+                edit_url = reverse("depot:equipmentlist_edit", args=[self.packing.pk])
+                copy_url = f"{reverse('depot:equipmentlist_create')}?copy={self.packing.pk}"
+                delete_url = reverse("depot:equipmentlist_delete", args=[self.packing.pk])
                 log_url = (
                     f"{reverse('core:log')}?object_type=equipmentlist&object_id={self.packing.pk}"
                 )
-                pdf_url = reverse("depo:equipmentlist_detail_pdf", args=[self.packing.pk])
+                pdf_url = reverse("depot:equipmentlist_detail_pdf", args=[self.packing.pk])
                 positions = [
                     html.index(edit_url),
                     html.index(copy_url),
@@ -192,7 +192,7 @@ class PackingListPageTests(ResourcekitsTestCase):
         EquipmentListItem.objects.create(
             equipment_list=self.packing, equipment=optional, required=False
         )
-        copy_url = f"{reverse('depo:equipmentlist_create')}?copy={self.packing.pk}"
+        copy_url = f"{reverse('depot:equipmentlist_create')}?copy={self.packing.pk}"
         page = self.client.get(copy_url)
         self.assertContains(page, "Create packing list")
         form = page.context["form"]
@@ -219,7 +219,7 @@ class PackingListPageTests(ResourcekitsTestCase):
                 "optional_contents-INITIAL_FORMS": 0,
             },
         )
-        self.assertRedirects(response, reverse("depo:equipmentlist_list"))
+        self.assertRedirects(response, reverse("depot:equipmentlist_list"))
         copied = EquipmentList.objects.get(name="Weekend copy")
         self.assertNotEqual(copied.pk, self.packing.pk)
         self.assertEqual(copied.description, "Bring **extra** batteries")
@@ -243,7 +243,7 @@ class PackingListPageTests(ResourcekitsTestCase):
         for bad in ("abc", "9" * 30, "999999"):
             self.assertEqual(
                 self.client.get(
-                    f"{reverse('depo:equipmentlist_create')}?copy={bad}"
+                    f"{reverse('depot:equipmentlist_create')}?copy={bad}"
                 ).status_code,
                 200,
             )
@@ -256,7 +256,7 @@ class PackingListPageTests(ResourcekitsTestCase):
         self.packing.items.update(
             contents=[{"id": content.pk, "item": content.item, "amount": "4"}]
         )
-        detail_url = reverse("depo:equipmentlist_detail", args=[self.packing.pk])
+        detail_url = reverse("depot:equipmentlist_detail", args=[self.packing.pk])
         page = self.client.get(detail_url)
         self.assertContains(page, "Bandage &lt;large&gt; × 4")
         self.assertNotContains(page, "2027-10-20")
@@ -324,7 +324,7 @@ class PackingListPageTests(ResourcekitsTestCase):
                 for row in (thermal, vapor)
             ]
         )
-        url = reverse("depo:equipmentlist_edit", args=[self.packing.pk])
+        url = reverse("depot:equipmentlist_edit", args=[self.packing.pk])
         data = {
             "name": self.packing.name,
             "equipment": [equipment.pk],
@@ -350,13 +350,13 @@ class PackingListPageTests(ResourcekitsTestCase):
         vapor.save()
         self.assertContains(self.client.get(url), "Renamed inventory item")
         self.assertContains(
-            self.client.get(reverse("depo:equipmentlist_detail", args=[self.packing.pk])),
+            self.client.get(reverse("depot:equipmentlist_detail", args=[self.packing.pk])),
             "Renamed inventory item × 2",
         )
         data["contents-1-amount"] = "2 packs"
         self.assertEqual(self.client.post(url, data).status_code, 302)
         self.assertContains(
-            self.client.get(reverse("depo:equipmentlist_detail", args=[self.packing.pk])),
+            self.client.get(reverse("depot:equipmentlist_detail", args=[self.packing.pk])),
             "Renamed inventory item × 2 packs",
         )
         data.update({"contents-1-DELETE": "on", "equipment": []})
@@ -367,7 +367,7 @@ class PackingListPageTests(ResourcekitsTestCase):
         equipment = self.packing.items.get().equipment
         vapor = EquipmentContent.objects.create(piece=equipment, item="Vapor barrier", amount=4)
         self.packing.items.update(contents=[{"id": vapor.pk, "item": vapor.item, "amount": "4"}])
-        url = reverse("depo:equipmentlist_edit", args=[self.packing.pk])
+        url = reverse("depot:equipmentlist_edit", args=[self.packing.pk])
         data = {
             "name": self.packing.name,
             "equipment": [],
@@ -387,11 +387,11 @@ class PackingListPageTests(ResourcekitsTestCase):
 
     def test_packing_plan_description_is_saved_and_shown_in_detail(self):
         equipment = self.packing.items.get().equipment
-        create_url = reverse("depo:equipmentlist_create")
+        create_url = reverse("depot:equipmentlist_create")
         self.assertContains(self.client.get(create_url), 'name="description"')
 
         empty_detail = self.client.get(
-            reverse("depo:equipmentlist_detail", args=[self.packing.pk])
+            reverse("depot:equipmentlist_detail", args=[self.packing.pk])
         )
         self.assertNotContains(empty_detail, "card-text text-body-secondary")
 
@@ -406,24 +406,24 @@ class PackingListPageTests(ResourcekitsTestCase):
                 "equipment": [equipment.pk],
             },
         )
-        self.assertRedirects(response, reverse("depo:equipmentlist_list"))
+        self.assertRedirects(response, reverse("depot:equipmentlist_list"))
         plan = EquipmentList.objects.get(name="Aksjon Barmark")
         self.assertEqual(plan.description, raw_description)
 
-        detail_url = reverse("depo:equipmentlist_detail", args=[plan.pk])
+        detail_url = reverse("depot:equipmentlist_detail", args=[plan.pk])
         detail = self.client.get(detail_url)
         self.assertContains(detail, "card-text text-body-secondary")
         self.assertContains(detail, "<strong>ekstra batterier</strong>", html=True)
         self.assertNotContains(detail, "<h1>Ignorert overskrift</h1>")
         self.assertNotContains(detail, "<script>alert(1)</script>")
 
-        edit_url = reverse("depo:equipmentlist_edit", args=[plan.pk])
+        edit_url = reverse("depot:equipmentlist_edit", args=[plan.pk])
         self.assertContains(self.client.get(edit_url), "Husk **ekstra batterier**")
         response = self.client.post(
             edit_url,
             {"name": "Aksjon Barmark", "description": "", "equipment": [equipment.pk]},
         )
-        self.assertRedirects(response, reverse("depo:equipmentlist_list"))
+        self.assertRedirects(response, reverse("depot:equipmentlist_list"))
         plan.refresh_from_db()
         self.assertEqual(plan.description, "")
         self.assertNotContains(self.client.get(detail_url), "card-text text-body-secondary")
@@ -469,9 +469,9 @@ class PackingListPageTests(ResourcekitsTestCase):
             "Gang Arme-bårer",
         ]
         for url, expected_groups in (
-            (reverse("depo:equipmentlist_create"), create_groups),
+            (reverse("depot:equipmentlist_create"), create_groups),
             (
-                reverse("depo:equipmentlist_edit", args=[self.packing.pk]),
+                reverse("depot:equipmentlist_edit", args=[self.packing.pk]),
                 [*create_groups, "Store Vests"],
             ),
         ):

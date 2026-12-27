@@ -5,10 +5,10 @@ from django.urls import reverse
 from django.utils import timezone
 
 from ephios.core.models import Notification, UserProfile
-from ephios_depo.models import DepoRecord, change_schedule
-from ephios_depo.notifications import MaintenanceDueNotification
-from ephios_depo.signals import notify_due_maintenance
-from ephios_depo.models import Equipment, EquipmentLocation
+from ephios_depot.models import DepotRecord, change_schedule
+from ephios_depot.notifications import MaintenanceDueNotification
+from ephios_depot.signals import notify_due_maintenance
+from ephios_depot.models import Equipment, EquipmentLocation
 from tests.conftest import MAINTENANCE, scheduled, set_schedule
 
 
@@ -27,11 +27,11 @@ class MaintenanceNotificationTests(TestCase):
             "end_date": self.today.isoformat(),
             "maintenance_title": "Test battery",
         }
-        self.add = reverse("depo:maintenance_add")
+        self.add = reverse("depot:maintenance_add")
 
     @property
     def edit(self):
-        return reverse("depo:maintenance_settings", args=[scheduled(self.piece).pk])
+        return reverse("depot:maintenance_settings", args=[scheduled(self.piece).pk])
 
     def notified(self):
         """The due dates the planner has been told about once the periodic task has run."""
@@ -92,7 +92,7 @@ class MaintenanceNotificationTests(TestCase):
         self.assertFalse(MaintenanceDueNotification.is_obsolete(notification))
         self.assertEqual(
             self.client.post(
-                reverse("depo:maintenance_remove", args=[scheduled(self.piece).pk])
+                reverse("depot:maintenance_remove", args=[scheduled(self.piece).pk])
             ).status_code,
             302,
         )
@@ -110,8 +110,8 @@ class MaintenanceNotificationTests(TestCase):
         order = scheduled(self.piece).work_orders.get()
         reminder = Notification.objects.get(user=self.user, data__work_order=order.pk)
         self.assertIn(
-            reverse("depo:work_order", args=[order.pk]),
+            reverse("depot:work_order", args=[order.pk]),
             MaintenanceDueNotification.get_actions(reminder)[0][1],
         )
-        DepoRecord.objects.start_run(self.user, DepoRecord.Flow.MAINTENANCE, [self.piece])
+        DepotRecord.objects.start_run(self.user, DepotRecord.Flow.MAINTENANCE, [self.piece])
         self.assertTrue(MaintenanceDueNotification.is_obsolete(reminder))

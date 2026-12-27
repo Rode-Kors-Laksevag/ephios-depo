@@ -11,9 +11,9 @@ from ephios.core.services.notifications.types import (
 )
 from ephios.core.signals import settings_sections
 from ephios.modellogging.models import LogEntry
-from ephios_depo.dynamic_preferences_registry import VehicleDeviationType
-from ephios_depo.models import DepoRecord, Equipment
-from ephios_depo.notifications import EquipmentShortfallNotification
+from ephios_depot.dynamic_preferences_registry import VehicleDeviationType
+from ephios_depot.models import DepotRecord, Equipment
+from ephios_depot.notifications import EquipmentShortfallNotification
 from ephios_deviations.models import Deviation, DeviationType
 from ephios_deviations.notifications import NewDeviationNotification
 from tests.conftest import LOCAL_PLUGINS, only
@@ -21,9 +21,9 @@ from tests.conftest import CheckoutTestCase, EquipmentOrderTestCase, missing, ur
 
 WITHOUT_DEVIATIONS = [module for module in LOCAL_PLUGINS if module != "ephios_deviations"]
 ROUTES = {
-    DepoRecord.Flow.CONTROL: "depo:control",
-    DepoRecord.Flow.CHECK_IN: "depo:checkin_control",
-    DepoRecord.Flow.MAINTENANCE: "depo:maintenance_control",
+    DepotRecord.Flow.CONTROL: "depot:control",
+    DepotRecord.Flow.CHECK_IN: "depot:checkin_control",
+    DepotRecord.Flow.MAINTENANCE: "depot:maintenance_control",
 }
 
 
@@ -58,7 +58,7 @@ class RunDeviationTests(EquipmentOrderTestCase):
         return self.client.post(reverse(f"{ROUTES[run.flow]}_summary", args=[url_pk(run)]), {})
 
     def test_the_history_of_a_reported_deviation_names_its_run_once(self):
-        run = DepoRecord.objects.start_run(self.user, DepoRecord.Flow.CONTROL, [self.equipment])
+        run = DepotRecord.objects.start_run(self.user, DepotRecord.Flow.CONTROL, [self.equipment])
         self.report(run)
         deviation = run.linked_deviations().get()
         created = history(deviation, "create")
@@ -67,11 +67,11 @@ class RunDeviationTests(EquipmentOrderTestCase):
         self.assertNotIn("Depot record", history(deviation, "change"))
 
     def test_the_history_of_a_deleted_deviation_names_its_run_wherever_it_is_deleted(self):
-        run = DepoRecord.objects.start_run(self.user, DepoRecord.Flow.CONTROL, [self.equipment])
+        run = DepotRecord.objects.start_run(self.user, DepotRecord.Flow.CONTROL, [self.equipment])
         self.report(run)
         discarded = run.linked_deviations().get()
         self.client.post(
-            reverse("depo:control_deviation", args=[url_pk(run), self.equipment.pk]),
+            reverse("depot:control_deviation", args=[url_pk(run), self.equipment.pk]),
             {"remove": "1"},
         )
         self.assertIn(f"Depot record: {run.reference}", history(discarded, "delete"))
@@ -94,7 +94,7 @@ class RunDeviationTests(EquipmentOrderTestCase):
         with only(*WITHOUT_DEVIATIONS):
             for flow, route in ROUTES.items():
                 with self.subTest(flow=flow):
-                    run = DepoRecord.objects.start_run(self.user, flow, [self.equipment])
+                    run = DepotRecord.objects.start_run(self.user, flow, [self.equipment])
                     page = self.client.get(reverse(route, args=[url_pk(run)]))
                     self.assertContains(page, "Reorder items")
                     self.assertNotContains(page, "Report deviation")
@@ -112,10 +112,10 @@ class RunDeviationTests(EquipmentOrderTestCase):
         self.assertFalse(Deviation.objects.exists())
 
     def test_without_deviations_a_draft_from_before_is_neither_an_answer_nor_published(self):
-        run = DepoRecord.objects.start_run(self.user, DepoRecord.Flow.CONTROL, [self.equipment])
+        run = DepotRecord.objects.start_run(self.user, DepotRecord.Flow.CONTROL, [self.equipment])
         self.report(run)
-        page = reverse("depo:control", args=[url_pk(run)])
-        summary = reverse("depo:control_summary", args=[url_pk(run)])
+        page = reverse("depot:control", args=[url_pk(run)])
+        summary = reverse("depot:control_summary", args=[url_pk(run)])
         with (
             only(*WITHOUT_DEVIATIONS),
             mock.patch.object(NewDeviationNotification, "send") as notify,
@@ -129,15 +129,15 @@ class RunDeviationTests(EquipmentOrderTestCase):
         self.assertEqual(run.linked_deviations().get().status, Deviation.Statuses.DRAFT)
 
     def test_without_deviations_the_summary_and_the_history_list_no_deviation(self):
-        run = DepoRecord.objects.start_run(self.user, DepoRecord.Flow.CONTROL, [self.equipment])
+        run = DepotRecord.objects.start_run(self.user, DepotRecord.Flow.CONTROL, [self.equipment])
         self.report(run)
-        summary = reverse("depo:control_summary", args=[url_pk(run)])
-        self.client.post(reverse("depo:control", args=[url_pk(run)]), {"ok": [self.equipment.pk]})
+        summary = reverse("depot:control_summary", args=[url_pk(run)])
+        self.client.post(reverse("depot:control", args=[url_pk(run)]), {"ok": [self.equipment.pk]})
         self.assertContains(self.client.get(summary), "mannequin-danger")
         with only(*WITHOUT_DEVIATIONS):
             self.assertNotContains(self.client.get(summary), "mannequin-danger")
         self.client.post(summary, {})
-        detail = reverse("depo:history_detail", args=[url_pk(run)])
+        detail = reverse("depot:history_detail", args=[url_pk(run)])
         self.assertContains(self.client.get(detail), "mannequin-danger")
         with only(*WITHOUT_DEVIATIONS):
             page = self.client.get(detail)
@@ -145,18 +145,18 @@ class RunDeviationTests(EquipmentOrderTestCase):
             self.assertNotContains(page, "Torn strap")
             self.assertNotContains(page, "Deviations")
             for url in (
-                reverse("depo:overview"),
-                reverse("depo:schedule"),
-                reverse("depo:history"),
-                reverse("depo:equipment_maintenance", args=[self.equipment.pk]),
+                reverse("depot:overview"),
+                reverse("depot:schedule"),
+                reverse("depot:history"),
+                reverse("depot:equipment_maintenance", args=[self.equipment.pk]),
             ):
                 self.assertEqual(self.client.get(url).status_code, 200)
 
 
 class ShortfallTests(CheckoutTestCase):
-    def test_the_shortfall_notification_belongs_to_depo_and_keeps_its_place_and_slug(self):
+    def test_the_shortfall_notification_belongs_to_depot_and_keeps_its_place_and_slug(self):
         self.assertEqual(
-            EquipmentShortfallNotification.__module__, "ephios_depo.notifications"
+            EquipmentShortfallNotification.__module__, "ephios_depot.notifications"
         )
         slugs = [handler.slug for handler in enabled_notification_types()]
         new_idx = slugs.index("deviations_new")
@@ -204,7 +204,7 @@ class ShortfallTests(CheckoutTestCase):
         with only(*WITHOUT_DEVIATIONS):
             self.by_hand(self.bag, self.stretcher)
         self.assertEqual(self.shelf(), (-1, -1))
-        self.assertEqual(DepoRecord.objects.get().items.count(), 2)
+        self.assertEqual(DepotRecord.objects.get().items.count(), 2)
         self.assertFalse(Deviation.objects.exists())
         self.assertFalse(Notification.objects.filter(slug__startswith="deviations").exists())
 
@@ -223,7 +223,7 @@ class ShortfallTests(CheckoutTestCase):
         vehicle_type.delete()
         self.assertIsNone(VehicleDeviationType.get_value())
 
-    def test_depo_registers_no_settings_section(self):
+    def test_depot_registers_no_settings_section(self):
         self.user.is_staff = True
         self.user.save(update_fields=["is_staff"])
         response = self.client.get(reverse("core:settings_instance"))
@@ -233,4 +233,4 @@ class ShortfallTests(CheckoutTestCase):
             for __, items in settings_sections.send(None, request=response.wsgi_request)
             for item in items
         ]
-        self.assertFalse(any(item["url"].startswith("/depo/") for item in sections))
+        self.assertFalse(any(item["url"].startswith("/depot/") for item in sections))

@@ -7,15 +7,15 @@ from django.utils import timezone
 from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
-from ephios_depo.forms import ScheduleFilterForm
-from ephios_depo.models import DepoItem, DepoOrder, DepoRecord, MaintenancePlan
-from ephios_depo.models import Equipment, EquipmentLocation
+from ephios_depot.forms import ScheduleFilterForm
+from ephios_depot.models import DepotItem, DepotOrder, DepotRecord, MaintenancePlan
+from ephios_depot.models import Equipment, EquipmentLocation
 from tests.conftest import enable_plugins
 from tests.conftest import scheduled, set_schedule
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=["testserver"])
-class DepoWorkflowTests(TestCase):
+class DepotWorkflowTests(TestCase):
     def setUp(self):
         self.user = UserProfile.objects.create(email="ui@example.test", is_superuser=True)
         self.client.force_login(self.user)
@@ -24,7 +24,7 @@ class DepoWorkflowTests(TestCase):
             Equipment.objects.create(title=title, location=self.location, amount=5)
             for title in ("Radio", "Blanket")
         ]
-        self.order = DepoOrder.objects.create(
+        self.order = DepotOrder.objects.create(
             user=self.user,
             purpose="Restock rescue equipment",
             lines=[
@@ -39,7 +39,7 @@ class DepoWorkflowTests(TestCase):
                 for piece in self.pieces
             ],
         )
-        self.url = reverse("depo:equipment_order_detail", args=[self.order.pk])
+        self.url = reverse("depot:equipment_order_detail", args=[self.order.pk])
 
     def test_decisions_apply_only_to_selected_items_and_rejected_items_cannot_be_received(self):
         page = self.client.get(self.url)
@@ -51,19 +51,19 @@ class DepoWorkflowTests(TestCase):
             {"approved": "true", "confirm": "true", "line": ["0"], "expected": "2026-11-12"},
         )
         self.order.refresh_from_db()
-        self.assertEqual(self.order.status, DepoOrder.Status.REQUESTED)
+        self.assertEqual(self.order.status, DepotOrder.Status.REQUESTED)
         self.assertEqual([line["status"] for line in self.order.lines], ["approved", "requested"])
         self.assertEqual(self.order.lines[0]["expected"], "2026-11-12")
         stale = self.client.post(self.url, {"approved": "false", "line": ["0"]}, follow=True)
         self.assertContains(stale, "Unable to complete this action.")
         self.client.post(self.url, {"approved": "false", "line": ["1"]})
         self.order.refresh_from_db()
-        self.assertEqual(self.order.status, DepoOrder.Status.APPROVED)
+        self.assertEqual(self.order.status, DepotOrder.Status.APPROVED)
         with self.assertRaises(ValidationError):
             self.order.receive(self.user, [0, 1])
         self.order.receive(self.user, [0])
         self.order.refresh_from_db()
-        self.assertEqual(self.order.status, DepoOrder.Status.RECEIVED)
+        self.assertEqual(self.order.status, DepotOrder.Status.RECEIVED)
         self.assertEqual([line["status"] for line in self.order.lines], ["received", "rejected"])
         self.assertEqual(self.order.lines[0]["received_on"], str(timezone.localdate()))
         # an order is a note per box: receiving it moves no stock
@@ -75,7 +75,7 @@ class DepoWorkflowTests(TestCase):
             for confirmed in ({}, {"confirm": "true"}):
                 self.client.post(self.url, {"approved": "true", "line": selection, **confirmed})
                 self.order.refresh_from_db()
-                self.assertEqual(self.order.status, DepoOrder.Status.REQUESTED)
+                self.assertEqual(self.order.status, DepotOrder.Status.REQUESTED)
                 self.assertTrue(all("status" not in line for line in self.order.lines))
         outsider = UserProfile.objects.create(email="outsider-ui@example.test")
         with self.assertRaises(PermissionDenied):
@@ -87,21 +87,21 @@ class DepoWorkflowTests(TestCase):
         self.order.decide(self.user, True, positions=[0, 1])
         self.order.receive(self.user, [0])
         self.order.refresh_from_db()
-        self.assertEqual(self.order.status, DepoOrder.Status.APPROVED)
+        self.assertEqual(self.order.status, DepotOrder.Status.APPROVED)
         self.assertEqual([line["status"] for line in self.order.lines], ["received", "approved"])
         self.order.receive(self.user, [1])
         self.order.refresh_from_db()
-        self.assertEqual(self.order.status, DepoOrder.Status.RECEIVED)
+        self.assertEqual(self.order.status, DepotOrder.Status.RECEIVED)
 
     def test_an_order_is_found_by_its_number(self):
-        run = DepoRecord.objects.create(
+        run = DepotRecord.objects.create(
             user=self.user,
             order_items=[{"id": str(self.pieces[0].pk), "reason": "More radios"}],
         )
-        DepoItem.objects.create(record=run, equipment=self.pieces[0])
+        DepotItem.objects.create(record=run, equipment=self.pieces[0])
         order = run.create_equipment_order(self.user)
         self.assertEqual(order.reference, f"PO-{order.pk:04d}")
-        page = self.client.get(reverse("depo:equipment_order_list"), {"query": order.reference})
+        page = self.client.get(reverse("depot:equipment_order_list"), {"query": order.reference})
         self.assertEqual(list(page.context["equipment_orders"]), [order])
         self.assertContains(page, order.reference)
 
@@ -126,12 +126,12 @@ class DepoWorkflowTests(TestCase):
             equipment=piece, enabled=True, next_due=timezone.localdate()
         )
         member = UserProfile.objects.create(email="maintenance-ui@example.test")
-        assign_perm("depo.view_equipment", member)
-        assign_perm("depo.manage_equipment", member)
+        assign_perm("depot.view_equipment", member)
+        assign_perm("depot.manage_equipment", member)
         self.client.force_login(member)
-        detail = reverse("depo:work_order", args=[piece.work_orders.get(record=None).pk])
-        settings = reverse("depo:maintenance_settings", args=[plan.pk])
+        detail = reverse("depot:work_order", args=[piece.work_orders.get(record=None).pk])
+        settings = reverse("depot:maintenance_settings", args=[plan.pk])
         self.assertNotContains(self.client.get(detail), f'href="{settings}"')
-        assign_perm("depo.change_equipment", member)
+        assign_perm("depot.change_equipment", member)
         self.assertContains(self.client.get(detail), f'href="{settings}"')
         self.assertEqual(self.client.get(settings).status_code, 200)

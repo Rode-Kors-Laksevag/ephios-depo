@@ -1,0 +1,22 @@
+{% extends "depot/equipment_detail.html" %}
+{% load i18n %}
+
+{% block equipment_content %}
+    {% translate "Upcoming bookings" as bookings_heading %}
+    {% translate "Nothing planned." as nothing_planned %}
+    {% translate "Upcoming maintenance" as upcoming_heading %}
+    {% translate "Maintenance history" as history_heading %}
+    {% translate "No maintenance recorded yet." as nothing_recorded %}
+    <div class="row">
+        <div class="col-lg-6 mb-3">
+            {% include "depot/fragments/section_list.html" with heading=bookings_heading icon="calendar" nothing_here=nothing_planned %}
+        </div>
+        <div class="col-lg-6 mb-3">
+            {% include "depot/fragments/section_list.html" with heading=upcoming_heading icon="wrench" rows=work_orders items_template="depot/fragments/open_work_orders.html" nothing_here=nothing_planned %}
+        </div>
+        {% include "depot/fragments/vehicle_deviations.html" %}
+        <div class="col-12 mb-3">
+            {% include "depot/fragments/section_list.html" with heading=history_heading icon="history" rows=done_orders done=True items_template="depot/fragments/open_work_orders.html" nothing_here=nothing_recorded %}
+        </div>
+    </div>
+{% endblock %}

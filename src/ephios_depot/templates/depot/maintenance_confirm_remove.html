@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block title %}
+    {% translate "Remove from maintenance" %}
+{% endblock %}
+
+{% block content %}
+    <div class="page-header">
+        <h1>{% translate "Remove from maintenance" %}</h1>
+    </div>
+
+    <form method="post">{% csrf_token %}
+        <p>{% if equipment.is_vehicle %}{% blocktranslate trimmed with title=equipment.subject.name %}
+            Are you sure you want to remove the vehicle {{ title }} from maintenance?
+        {% endblocktranslate %}{% else %}{% blocktranslate trimmed with title=equipment.equipment.title %}
+            Are you sure you want to remove the equipment {{ title }} from maintenance?
+        {% endblocktranslate %}{% endif %}</p>
+        <a role="button" class="btn btn-secondary" href="{% url "depot:schedule" %}">{% translate "Back" %}</a>
+        <button type="submit" class="btn btn-danger">{% translate "Remove" %}</button>
+    </form>
+{% endblock %}

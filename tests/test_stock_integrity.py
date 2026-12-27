@@ -2,9 +2,9 @@ from django.contrib.messages import get_messages
 from django.urls import reverse
 
 from ephios.core.models import UserProfile
-from ephios_depo.models import DepoItem, DepoOrder, DepoRecord
+from ephios_depot.models import DepotItem, DepotOrder, DepotRecord
 from ephios_deviations.models import Deviation, DeviationType
-from ephios_depo.models import (
+from ephios_depot.models import (
     EquipmentList,
     EquipmentListItem,
     EquipmentLocation,
@@ -36,7 +36,7 @@ class StockIntegrityTests(CheckoutTestCase):
                 self.assertEqual(stock.first().quantity_after, piece.amount, piece.title)
 
     def out(self, piece):
-        return DepoItem.objects.out().filter(equipment=piece).count()
+        return DepotItem.objects.out().filter(equipment=piece).count()
 
     def colleague(self, email="colleague@example.test"):
         return UserProfile.objects.create(email=email, display_name=email, is_superuser=True)
@@ -44,7 +44,7 @@ class StockIntegrityTests(CheckoutTestCase):
     def start_check_in(self, checkout):
         pieces = checkout.items.out().values_list("equipment", flat=True)
         self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {"checkout": [checkout.pk], "confirm": "true", "pieces": list(pieces)},
         )
         return runs().get(completed_at=None, user=self.user_logged_in())
@@ -55,17 +55,17 @@ class StockIntegrityTests(CheckoutTestCase):
     def tick(self, run, piece, flow="checkin_control"):
         run.refresh_from_db()
         ticked = [int(pk) for pk in run.results]
-        self.client.post(reverse(f"depo:{flow}", args=[run.pk]), {"ok": [*ticked, piece.pk]})
+        self.client.post(reverse(f"depot:{flow}", args=[run.pk]), {"ok": [*ticked, piece.pk]})
 
     def complete(self, run, flow="checkin_control"):
         return self.client.post(
-            reverse(f"depo:{flow}_summary", args=[run.pk]),
+            reverse(f"depot:{flow}_summary", args=[run.pk]),
             {"order_title": "Restock equipment"},
         )
 
     def report(self, run, piece):
         return self.client.post(
-            reverse("depo:checkin_control_deviation", args=[run.pk, piece.pk]),
+            reverse("depot:checkin_control_deviation", args=[run.pk, piece.pk]),
             {
                 "title": "Missing",
                 "description": "Did not come back.",
@@ -76,7 +76,7 @@ class StockIntegrityTests(CheckoutTestCase):
 
     def edit_page(self, piece):
         """What a browser would send back from the edit page as it was drawn."""
-        form = self.client.get(reverse("depo:equipment_edit", args=[piece.pk])).context[
+        form = self.client.get(reverse("depot:equipment_edit", args=[piece.pk])).context[
             "form"
         ]
         data = {"contents-TOTAL_FORMS": 0, "contents-INITIAL_FORMS": 0}
@@ -89,7 +89,7 @@ class StockIntegrityTests(CheckoutTestCase):
 
     def save_edit(self, piece, data, **changes):
         return self.client.post(
-            reverse("depo:equipment_edit", args=[piece.pk]), data | changes
+            reverse("depot:equipment_edit", args=[piece.pk]), data | changes
         )
 
     def messages(self, response):
@@ -168,7 +168,7 @@ class StockIntegrityTests(CheckoutTestCase):
             self.user, self.vehicle, drive_type=DriveType.objects.sar_drive_type()
         )
         for __ in range(2):
-            self.client.post(reverse("depo:booking_packing"), {"packed": [self.bag.pk]})
+            self.client.post(reverse("depot:booking_packing"), {"packed": [self.bag.pk]})
         self.assertEqual(self.shelf(), (9, 4))
         self.assertEqual(self.out(self.bag), 1)
         self.assertLedger()
@@ -177,7 +177,7 @@ class StockIntegrityTests(CheckoutTestCase):
         VehicleBooking.objects.start(
             self.user, self.vehicle, drive_type=DriveType.objects.sar_drive_type()
         )
-        packing = reverse("depo:booking_packing")
+        packing = reverse("depot:booking_packing")
         self.client.post(packing, {"packed": [self.bag.pk, self.stretcher.pk]})
         response = self.client.post(packing, {"packed": [self.bag.pk]})
         self.assertEqual(self.messages(response), [])
@@ -186,7 +186,7 @@ class StockIntegrityTests(CheckoutTestCase):
         self.assertLedger()
 
     def test_09_saving_an_edit_page_opened_before_a_checkout_keeps_the_checkout(self):
-        edit = self.client.get(reverse("depo:equipment_edit", args=[self.bag.pk]))
+        edit = self.client.get(reverse("depot:equipment_edit", args=[self.bag.pk]))
         self.assertContains(edit, 'name="initial-amount" value="10"')
         page = self.edit_page(self.bag)
         self.drive_out()
@@ -243,34 +243,34 @@ class StockIntegrityTests(CheckoutTestCase):
         self.assertLedger()
 
     def test_14_a_delivery_is_recorded_once_and_moves_no_stock(self):
-        run = DepoRecord.objects.create(
+        run = DepotRecord.objects.create(
             user=self.user,
             order_items=[{"id": str(self.bag.pk), "title": "Akuttsekk", "reason": "3 more"}],
         )
-        DepoItem.objects.create(record=run, equipment=self.bag)
+        DepotItem.objects.create(record=run, equipment=self.bag)
         order = run.create_equipment_order(self.user)
         order.decide(self.user, approved=True, positions=range(len(order.lines)))
-        page = reverse("depo:equipment_order_detail", args=[order.pk])
+        page = reverse("depot:equipment_order_detail", args=[order.pk])
         before = self.shelf()
         self.assertContains(self.client.get(page), "Record delivery")
         for __ in range(2):
             self.client.post(page, {"line": ["0"]})
         order.refresh_from_db()
-        self.assertEqual(order.status, DepoOrder.Status.RECEIVED)
+        self.assertEqual(order.status, DepotOrder.Status.RECEIVED)
         self.assertIn("received_on", order.lines[0])
         self.assertEqual(self.shelf(), before)
         self.assertLedger()
 
-    def test_15_depo_control_settings_saved_from_an_old_page_keep_the_stock(self):
+    def test_15_depot_control_settings_saved_from_an_old_page_keep_the_stock(self):
         set_schedule(self.bag, enabled=True)
-        settings = reverse("depo:maintenance_settings", args=[self.bag.pk])
+        settings = reverse("depot:maintenance_settings", args=[self.bag.pk])
         self.client.get(settings)
         checkout = self.drive_out()
         self.client.post(
             settings,
             MAINTENANCE,
         )
-        self.client.post(reverse("depo:maintenance_remove", args=[self.bag.pk]), {})
+        self.client.post(reverse("depot:maintenance_remove", args=[self.bag.pk]), {})
         self.assertEqual(self.shelf(), (9, 3))
         self.check_in(checkout)
         self.assertEqual(self.shelf(), (10, 4))
@@ -291,26 +291,26 @@ class StockIntegrityTests(CheckoutTestCase):
             self.user, self.vehicle, drive_type=DriveType.objects.sar_drive_type()
         )
         drive.set_plans([plan.pk])
-        DepoRecord.objects.set_packed(drive, [self.bag.pk])
+        DepotRecord.objects.set_packed(drive, [self.bag.pk])
         plan.items.all().delete()
         EquipmentListItem.objects.create(equipment_list=plan, equipment=self.stretcher)
         drive.set_plans([])
         self.assertEqual(self.shelf(), (9, 4))
         drive.end()
-        self.check_in(DepoRecord.objects.active().filter(drive_id=drive.pk).first())
+        self.check_in(DepotRecord.objects.active().filter(drive_id=drive.pk).first())
         self.assertEqual(self.shelf(), (10, 4))
         self.assertLedger()
 
     def test_18_equipment_that_is_out_cannot_be_deleted(self):
         self.drive_out()
-        self.client.post(reverse("depo:equipment_delete", args=[self.bag.pk]))
+        self.client.post(reverse("depot:equipment_delete", args=[self.bag.pk]))
         self.assertEqual(self.shelf(), (9, 3))
         self.assertEqual(self.out(self.bag), 1)
 
     def test_20_a_control_never_moves_the_stock_or_brings_anything_back(self):
         self.drive_out()
         self.client.post(
-            reverse("depo:control_start"),
+            reverse("depot:control_start"),
             {"confirm": "true", "pieces": [self.bag.pk, self.stretcher.pk]},
         )
         run = runs().get(completed_at=None)
@@ -325,7 +325,7 @@ class StockIntegrityTests(CheckoutTestCase):
 
     def test_21_a_hand_checkout_submitted_twice_takes_the_equipment_once(self):
         self.by_hand(self.bag)
-        self.client.post(reverse("depo:checkout_booking_packing"), {"packed": [self.bag.pk]})
+        self.client.post(reverse("depot:checkout_booking_packing"), {"packed": [self.bag.pk]})
         self.assertEqual(checkouts().count(), 1)
         self.assertEqual(self.shelf(), (9, 4))
         self.assertLedger()
@@ -336,7 +336,7 @@ class StockIntegrityTests(CheckoutTestCase):
         drive = VehicleBooking.objects.start(
             self.colleague(), other, drive_type=DriveType.objects.sar_drive_type()
         )
-        DepoRecord.objects.set_packed(drive, [self.bag.pk])
+        DepotRecord.objects.set_packed(drive, [self.bag.pk])
         drive.end()
         self.assertEqual(self.shelf(), (8, 3))
         for checkout in checkouts():
@@ -346,25 +346,25 @@ class StockIntegrityTests(CheckoutTestCase):
 
     def test_23_an_order_from_a_control_arrives_without_moving_the_stock(self):
         self.client.post(
-            reverse("depo:control_start"),
+            reverse("depot:control_start"),
             {"confirm": "true", "pieces": [self.bag.pk, self.stretcher.pk]},
         )
         run = runs().get(completed_at=None)
         self.tick(run, self.stretcher, flow="control")
         self.client.post(
-            reverse("depo:control_order", args=[run.pk, self.bag.pk]),
+            reverse("depot:control_order", args=[run.pk, self.bag.pk]),
             {"reason": "Three new bags"},
         )
         self.complete(run, flow="control")
-        order = DepoOrder.objects.get()
+        order = DepotOrder.objects.get()
         self.assertEqual(order.lines[0]["reason"], "Three new bags")
-        page = reverse("depo:equipment_order_detail", args=[order.pk])
+        page = reverse("depot:equipment_order_detail", args=[order.pk])
         before = self.shelf()
         self.client.post(page, {"approved": "true", "confirm": "true", "line": ["0"]})
         self.assertContains(self.client.get(page), "Record delivery")
         self.client.post(page, {"line": ["0"]})
         order.refresh_from_db()
-        self.assertEqual(order.status, DepoOrder.Status.RECEIVED)
+        self.assertEqual(order.status, DepotOrder.Status.RECEIVED)
         self.assertEqual(self.shelf(), before)
         self.assertLedger()
 
@@ -373,7 +373,7 @@ class StockIntegrityTests(CheckoutTestCase):
         self.bag.save(update_fields=["min_amount"])
         self.drive_out()
         self.client.post(
-            reverse("depo:control_start"),
+            reverse("depot:control_start"),
             {"confirm": "true", "pieces": [self.bag.pk, self.stretcher.pk]},
         )
         run = runs().get(completed_at=None)
@@ -422,7 +422,7 @@ class StockIntegrityTests(CheckoutTestCase):
     def test_30_a_fixed_amount_is_greyed_out_on_the_edit_page(self):
         self.stretcher.fixed_amount = True
         self.stretcher.save(update_fields=["fixed_amount"])
-        page = self.client.get(reverse("depo:equipment_edit", args=[self.stretcher.pk]))
+        page = self.client.get(reverse("depot:equipment_edit", args=[self.stretcher.pk]))
         self.assertTrue(page.context["form"]["amount"].field.disabled)
         self.save_edit(self.stretcher, self.edit_page(self.stretcher), amount=9)
         self.assertEqual(self.shelf(), (10, 4))

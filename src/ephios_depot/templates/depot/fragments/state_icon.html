@@ -1,0 +1,2 @@
+{# base names the icon; deviation, order and done pick its mark; tip is its label. #}
+<i class="fa ps-2 fa-{{ base|default:"box" }}{% if deviation and order %} depot-mark-deviation depot-mark-split text-danger{% elif deviation %} depot-mark-deviation text-danger{% elif order %} depot-mark-order text-warning{% elif done %} depot-mark-done text-success{% endif %}" role="img" aria-label="{{ tip }}">{% if deviation and order %}<span class="depot-mark-cart text-warning"></span>{% endif %}</i>

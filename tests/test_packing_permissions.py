@@ -1,6 +1,6 @@
 from django.urls import reverse
 
-from ephios_depo.models import EquipmentContent, EquipmentList
+from ephios_depot.models import EquipmentContent, EquipmentList
 
 from .conftest import CapabilityTestCase
 
@@ -8,52 +8,52 @@ from .conftest import CapabilityTestCase
 class PackingPlanCapabilityTests(CapabilityTestCase):
     def test_packing_plans_are_not_opened_by_the_equipment_permissions(self):
         self.grant(
-            "depo.view_equipment",
-            "depo.add_equipment",
-            "depo.change_equipment",
-            "depo.delete_equipment",
+            "depot.view_equipment",
+            "depot.add_equipment",
+            "depot.change_equipment",
+            "depot.delete_equipment",
         )
-        response = self.client.get(reverse("depo:equipmentlist_list"))
+        response = self.client.get(reverse("depot:equipmentlist_list"))
         self.assertAllowed(response)
         self.assertEqual(list(response.context["object_list"]), [])
-        self.assertNotContains(response, reverse("depo:equipmentlist_create"))
+        self.assertNotContains(response, reverse("depot:equipmentlist_create"))
         self.assertHidden(
-            self.client.get(reverse("depo:equipmentlist_detail", args=[self.plan.pk]))
+            self.client.get(reverse("depot:equipmentlist_detail", args=[self.plan.pk]))
         )
         self.assertRefused(
-            self.client.get(reverse("depo:equipmentlist_detail_pdf", args=[self.plan.pk]))
+            self.client.get(reverse("depot:equipmentlist_detail_pdf", args=[self.plan.pk]))
         )
-        self.grant("depo.view_equipment_list")
-        response = self.client.get(reverse("depo:equipmentlist_list"))
+        self.grant("depot.view_equipment_list")
+        response = self.client.get(reverse("depot:equipmentlist_list"))
         self.assertIn(self.plan, list(response.context["object_list"]))
         self.assertAllowed(
-            self.client.get(reverse("depo:equipmentlist_detail", args=[self.plan.pk]))
+            self.client.get(reverse("depot:equipmentlist_detail", args=[self.plan.pk]))
         )
 
     def test_adding_a_plan_needs_add_packing_plan(self):
         self.grant(
-            "depo.view_equipment_list",
-            "depo.change_equipment_list",
-            "depo.add_equipment",
+            "depot.view_equipment_list",
+            "depot.change_equipment_list",
+            "depot.add_equipment",
         )
         self.assertRefused(
-            self.client.post(reverse("depo:equipmentlist_create"), {"name": "New plan"})
+            self.client.post(reverse("depot:equipmentlist_create"), {"name": "New plan"})
         )
         self.assertFalse(EquipmentList.objects.filter(name="New plan").exists())
-        self.grant("depo.add_equipment_list")
+        self.grant("depot.add_equipment_list")
         self.assertAllowed(
-            self.client.post(reverse("depo:equipmentlist_create"), {"name": "New plan"})
+            self.client.post(reverse("depot:equipmentlist_create"), {"name": "New plan"})
         )
         self.assertTrue(EquipmentList.objects.filter(name="New plan").exists())
 
     def test_changing_a_plan_needs_change_packing_plan(self):
         content = EquipmentContent.objects.create(piece=self.equipment, item="Battery", amount=4)
         self.grant(
-            "depo.view_equipment_list",
-            "depo.view_equipment",
-            "depo.change_equipment",
+            "depot.view_equipment_list",
+            "depot.view_equipment",
+            "depot.change_equipment",
         )
-        url = reverse("depo:equipmentlist_edit", args=[self.plan.pk])
+        url = reverse("depot:equipmentlist_edit", args=[self.plan.pk])
         payload = {
             "name": "Renamed",
             "equipment": [self.equipment.pk],
@@ -67,7 +67,7 @@ class PackingPlanCapabilityTests(CapabilityTestCase):
         self.assertRefused(self.client.post(url, payload))
         self.plan.refresh_from_db()
         self.assertEqual(self.plan.name, "Aksjon")
-        self.grant("depo.change_equipment_list")
+        self.grant("depot.change_equipment_list")
         self.assertAllowed(self.client.post(url, payload))
         self.plan.refresh_from_db()
         self.item.refresh_from_db()
@@ -77,23 +77,23 @@ class PackingPlanCapabilityTests(CapabilityTestCase):
 
     def test_deleting_a_plan_needs_delete_packing_plan(self):
         self.grant(
-            "depo.view_equipment_list",
-            "depo.change_equipment_list",
-            "depo.delete_equipment",
+            "depot.view_equipment_list",
+            "depot.change_equipment_list",
+            "depot.delete_equipment",
         )
-        url = reverse("depo:equipmentlist_delete", args=[self.plan.pk])
+        url = reverse("depot:equipmentlist_delete", args=[self.plan.pk])
         self.assertRefused(self.client.post(url))
         self.assertTrue(EquipmentList.objects.filter(pk=self.plan.pk).exists())
-        self.grant("depo.delete_equipment_list")
+        self.grant("depot.delete_equipment_list")
         self.assertAllowed(self.client.post(url))
         self.assertFalse(EquipmentList.objects.filter(pk=self.plan.pk).exists())
 
     def test_detail_menu_and_copy_respect_permissions(self):
-        detail_url = reverse("depo:equipmentlist_detail", args=[self.plan.pk])
-        copy_url = f"{reverse('depo:equipmentlist_create')}?copy={self.plan.pk}"
-        pdf_url = reverse("depo:equipmentlist_detail_pdf", args=[self.plan.pk])
+        detail_url = reverse("depot:equipmentlist_detail", args=[self.plan.pk])
+        copy_url = f"{reverse('depot:equipmentlist_create')}?copy={self.plan.pk}"
+        pdf_url = reverse("depot:equipmentlist_detail_pdf", args=[self.plan.pk])
 
-        self.grant("depo.view_equipment_list", "modellogging.view_logentry")
+        self.grant("depot.view_equipment_list", "modellogging.view_logentry")
         detail = self.client.get(detail_url)
         for absent in (
             'id="actionDropdownButton"',
@@ -108,14 +108,14 @@ class PackingPlanCapabilityTests(CapabilityTestCase):
         self.assertRefused(self.client.get(pdf_url))
 
         self.assertRefused(self.client.get(copy_url))
-        self.grant("depo.add_equipment_list")
+        self.grant("depot.add_equipment_list")
         # Without view_equipment, copying pre-fills name/description without leaking equipment.
         form = self.client.get(copy_url).context["form"]
         self.assertEqual(form.initial["name"], self.plan.name)
         self.assertEqual(form.fields["equipment"].initial, [])
         self.assertNotContains(self.client.get(detail_url), 'id="actionDropdownButton"')
 
-        self.grant("depo.change_equipment_list")
+        self.grant("depot.change_equipment_list")
         editor_detail = self.client.get(detail_url)
         for present in (
             'id="actionDropdownButton"',

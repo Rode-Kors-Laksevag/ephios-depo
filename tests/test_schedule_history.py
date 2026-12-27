@@ -10,7 +10,7 @@ from django.utils.formats import localize
 
 from ephios.core.models import UserProfile
 from ephios.modellogging.models import LogEntry
-from ephios_depo.models import Equipment, EquipmentLocation
+from ephios_depot.models import Equipment, EquipmentLocation
 from tests.conftest import MAINTENANCE, scheduled
 
 EMPTY_CONTENTS = {"contents-TOTAL_FORMS": 0, "contents-INITIAL_FORMS": 0}
@@ -38,7 +38,7 @@ class ScheduleHistoryTests(TestCase):
         self.client.force_login(self.user)
         self.shelf = EquipmentLocation.objects.create(name="A-1")
         self.client.post(
-            reverse("depo:equipment_add"),
+            reverse("depot:equipment_add"),
             {**EMPTY_CONTENTS, "title": "Radio", "location": self.shelf.pk, "amount": 1},
         )
         self.radio = Equipment.objects.get(title="Radio")
@@ -58,7 +58,7 @@ class ScheduleHistoryTests(TestCase):
     def test_each_change_of_the_schedule_reads_as_a_change_of_the_equipment(self):
         for url, data in (
             (
-                reverse("depo:maintenance_add"),
+                reverse("depot:maintenance_add"),
                 {"equipment": self.radio.pk, **MAINTENANCE},
             ),
             (
@@ -71,7 +71,7 @@ class ScheduleHistoryTests(TestCase):
                 },
             ),
             (
-                reverse("depo:equipment_edit", args=[self.radio.pk]),
+                reverse("depot:equipment_edit", args=[self.radio.pk]),
                 {
                     **EMPTY_CONTENTS,
                     "title": "Radio",
@@ -83,7 +83,7 @@ class ScheduleHistoryTests(TestCase):
             ("remove", {}),
         ):
             if url in ("settings", "remove"):
-                url = reverse(f"depo:maintenance_{url}", args=[scheduled(self.radio).pk])
+                url = reverse(f"depot:maintenance_{url}", args=[scheduled(self.radio).pk])
             with self.subTest(url=url):
                 self.assertEqual(self.client.post(url, data).status_code, 302)
         d_oct = localize(date(2026, 10, 1))
@@ -136,13 +136,13 @@ class ScheduleHistoryTests(TestCase):
     def test_equipment_changes_keep_one_history_entry_and_ignore_stale_dates(self):
         form = {**EMPTY_CONTENTS, "location": self.shelf.pk, "amount": 1}
         added = self.client.post(
-            reverse("depo:equipment_add"),
+            reverse("depot:equipment_add"),
             {**form, "title": "Bag", "next_due": "2026-12-24"},
         )
         self.assertEqual(added.status_code, 302)
         bag = Equipment.objects.get(title="Bag")
         self.assertFalse(bag.maintenance_plans.exists())
-        edit = reverse("depo:equipment_edit", args=[bag.pk])
+        edit = reverse("depot:equipment_edit", args=[bag.pk])
         for title, next_due in (
             ("First aid bag", "2027-01-10"),
             ("Bag", "2027-01-10"),

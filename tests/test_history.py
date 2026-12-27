@@ -12,10 +12,10 @@ from guardian.shortcuts import assign_perm, remove_perm
 
 from ephios.core.models import UserProfile
 from ephios.modellogging.models import LogEntry
-from ephios_depo.dynamic_preferences_registry import DepotDeviationType
-from ephios_depo.models import DepoItem, DepoOrder, DepoRecord
+from ephios_depot.dynamic_preferences_registry import DepotDeviationType
+from ephios_depot.models import DepotItem, DepotOrder, DepotRecord
 from ephios_deviations.models import Deviation
-from ephios_depo.models import Equipment, EquipmentContent, EquipmentLocation
+from ephios_depot.models import Equipment, EquipmentContent, EquipmentLocation
 from ephios_vehicles.models import Vehicle
 from tests.conftest import derived
 
@@ -32,10 +32,10 @@ class HistoryTests(TestCase):
             amount=8,
             min_amount=3,
         )
-        assign_perm("depo.manage_equipment", self.user)
-        assign_perm("depo.view_equipment", self.user)
+        assign_perm("depot.manage_equipment", self.user)
+        assign_perm("depot.view_equipment", self.user)
         self.client.force_login(self.user)
-        self.url = reverse("depo:history")
+        self.url = reverse("depot:history")
 
     def record(
         self,
@@ -62,7 +62,7 @@ class HistoryTests(TestCase):
                 }
                 for piece in selected
             }
-        record = DepoRecord.objects.create(
+        record = DepotRecord.objects.create(
             user=user or self.user,
             flow=flow,
             completed_at=completed_at or timezone.now(),
@@ -70,26 +70,26 @@ class HistoryTests(TestCase):
             results=results,
         )
         for piece in selected:
-            DepoItem.objects.create(record=record, equipment=piece, returns=returns)
+            DepotItem.objects.create(record=record, equipment=piece, returns=returns)
         return record
 
     def check_out(self, purpose, *, user=None, completed_at=None):
-        return DepoRecord.objects.create(
+        return DepotRecord.objects.create(
             flow="check_out", purpose=purpose, user=user or self.user, completed_at=completed_at
         )
 
     def detail(self, record):
-        return reverse("depo:history_detail", args=[record.pk])
+        return reverse("depot:history_detail", args=[record.pk])
 
     def listed(self, client=None):
         return [row.pk for row in (client or self.client).get(self.url).context["records"]]
 
     def test_flows_keep_their_labels_in_a_pill_or_badge(self):
         labels = {
-            DepoRecord.Flow.CHECK_IN: "badge text-bg-info",
-            DepoRecord.Flow.CHECK_OUT: "badge text-bg-primary",
+            DepotRecord.Flow.CHECK_IN: "badge text-bg-info",
+            DepotRecord.Flow.CHECK_OUT: "badge text-bg-primary",
         }
-        for flow in [*labels, DepoRecord.Flow.CONTROL, DepoRecord.Flow.MAINTENANCE]:
+        for flow in [*labels, DepotRecord.Flow.CONTROL, DepotRecord.Flow.MAINTENANCE]:
             self.record(flow=flow)
         page = self.client.get(self.url)
         for flow, classes in labels.items():
@@ -106,7 +106,7 @@ class HistoryTests(TestCase):
         for returned in range(3):
             checkout = self.check_out("Exercise", completed_at=now if returned == 2 else None)
             for index, equipment in enumerate((self.equipment, other_equipment)):
-                DepoItem.objects.create(
+                DepotItem.objects.create(
                     record=checkout,
                     equipment=equipment,
                     checked_out_at=now,
@@ -114,9 +114,9 @@ class HistoryTests(TestCase):
                 )
             expected[checkout.pk] = "dolly", "2"
         kinds = {
-            DepoRecord.Flow.CHECK_IN: ("dolly fa-flip-horizontal", "1/1"),
-            DepoRecord.Flow.CONTROL: ("clipboard-check", "1"),
-            DepoRecord.Flow.MAINTENANCE: ("clipboard-check", "1"),
+            DepotRecord.Flow.CHECK_IN: ("dolly fa-flip-horizontal", "1/1"),
+            DepotRecord.Flow.CONTROL: ("clipboard-check", "1"),
+            DepotRecord.Flow.MAINTENANCE: ("clipboard-check", "1"),
         }
         for flow, kind in kinds.items():
             for finding in ("", "Low stock"):
@@ -158,21 +158,21 @@ class HistoryTests(TestCase):
 
     def test_lost_equipment_closes_checkout_without_claiming_a_physical_return(self):
         checkout = self.check_out("Lost on exercise")
-        taken = DepoItem.objects.create(
+        taken = DepotItem.objects.create(
             record=checkout, equipment=self.equipment, checked_out_at=timezone.now()
         )
         amount = self.equipment.amount
         taken.bring_back(self.user, lost=True)
         self.equipment.refresh_from_db()
         self.assertEqual(self.equipment.amount, amount)
-        page = self.client.get(reverse("depo:checkout_detail", args=[checkout.pk]))
+        page = self.client.get(reverse("depot:checkout_detail", args=[checkout.pk]))
         checkout.refresh_from_db()
         self.assertIsNotNone(checkout.completed_at)
         self.assertNotContains(page, ">Returned</span>")
 
     def test_another_browser_reads_the_saved_record_and_its_original_labels(self):
         record = self.record()
-        order = DepoOrder.objects.create(record=record, user=self.user)
+        order = DepotOrder.objects.create(record=record, user=self.user)
         record.order_items = [
             {
                 "id": str(self.equipment.pk),
@@ -199,7 +199,7 @@ class HistoryTests(TestCase):
         self.assertNotContains(saved, ">Failed</span>")
         self.assertNotContains(saved, "Low stock")
         self.assertNotContains(saved, "Torn × 2")
-        self.assertContains(saved, reverse("depo:equipment_order_detail", args=[order.pk]))
+        self.assertContains(saved, reverse("depot:equipment_order_detail", args=[order.pk]))
         self.assertNotContains(saved, "Renamed equipment")
 
     def test_a_record_without_orders_omits_the_empty_order_section(self):
@@ -210,32 +210,32 @@ class HistoryTests(TestCase):
     def test_history_lists_everyones_completed_records_but_no_open_run(self):
         mine = self.record()
         other = self.record(user=self.other)
-        active = DepoRecord.objects.create(user=self.user)
-        DepoItem.objects.create(record=active, equipment=self.equipment)
+        active = DepotRecord.objects.create(user=self.user)
+        DepotItem.objects.create(record=active, equipment=self.equipment)
         self.assertCountEqual(self.listed(), [mine.pk, other.pk])
         self.assertEqual(self.client.get(self.detail(other)).status_code, 200)
         self.assertEqual(self.client.get(self.detail(active)).status_code, 404)
 
     def test_deleted_equipment_snapshot_requires_global_visibility_and_remains_complete(self):
         record = self.record()
-        remove_perm("depo.view_equipment", self.user)
+        remove_perm("depot.view_equipment", self.user)
         self.equipment.delete()
         self.assertFalse(record.equipment.exists())
         self.assertEqual(self.listed(), [])
         self.assertEqual(self.client.get(self.detail(record)).status_code, 404)
 
-        assign_perm("depo.view_equipment", self.user)
+        assign_perm("depot.view_equipment", self.user)
         self.assertEqual(self.listed(), [record.pk])
         self.assertContains(self.client.get(self.detail(record)), "Recorded equipment")
 
-        remove_perm("depo.view_equipment", self.user)
+        remove_perm("depot.view_equipment", self.user)
         self.assertEqual(self.listed(), [])
         self.assertEqual(self.client.get(self.detail(record)).status_code, 404)
 
     def test_history_requires_maintenance_permission_even_for_an_order_approver(self):
         record = self.record()
-        remove_perm("depo.manage_equipment", self.user)
-        assign_perm("depo.approve_equipment_order", self.user)
+        remove_perm("depot.manage_equipment", self.user)
+        assign_perm("depot.approve_equipment_order", self.user)
         self.assertEqual(self.client.get(self.url).status_code, 403)
         self.assertEqual(self.client.get(self.detail(record)).status_code, 403)
 
@@ -275,9 +275,9 @@ class HistoryTests(TestCase):
         self.assertEqual(self.client.get(self.detail(records[0])).status_code, 200)
 
     def test_the_history_lives_under_the_control_pages(self):
-        self.assertEqual(self.url, "/depo/control/history/")
+        self.assertEqual(self.url, "/depot/control/history/")
         self.assertEqual(
-            self.detail(self.record()), f"/depo/control/history/{DepoRecord.objects.get().pk}/"
+            self.detail(self.record()), f"/depot/control/history/{DepotRecord.objects.get().pk}/"
         )
 
     def test_the_history_lists_controls_check_ins_and_check_outs_by_type(self):
@@ -285,7 +285,7 @@ class HistoryTests(TestCase):
         out = self.check_out("Kurs")
         back = self.check_out("Øvelse", completed_at=timezone.now())
         self.check_out("Someone else's", user=self.other)
-        taken = DepoItem.objects.create(
+        taken = DepotItem.objects.create(
             record=out, equipment=self.equipment, checked_out_at=timezone.now()
         )
         check_in = self.record(flow="check_in", returns=taken)
@@ -302,17 +302,17 @@ class HistoryTests(TestCase):
                 ("Someone else's", "Check out"),
             },
         )
-        self.assertContains(page, reverse("depo:checkout_detail", args=[out.pk]))
-        self.assertContains(page, reverse("depo:checkout_detail", args=[back.pk]))
+        self.assertContains(page, reverse("depot:checkout_detail", args=[out.pk]))
+        self.assertContains(page, reverse("depot:checkout_detail", args=[back.pk]))
 
     def test_every_history_row_links_to_a_page_that_opens(self):
         now = timezone.now()
         back = self.check_out("AKSJON", completed_at=now)
-        taken = DepoItem.objects.create(
+        taken = DepotItem.objects.create(
             record=back, equipment=self.equipment, checked_out_at=now, checked_in_at=now
         )
         out = self.check_out("Kurs")
-        DepoItem.objects.create(record=out, equipment=self.equipment, checked_out_at=now)
+        DepotItem.objects.create(record=out, equipment=self.equipment, checked_out_at=now)
         self.record(flow="check_in", returns=taken)
         self.record()
         self.record(flow="maintenance")
@@ -325,11 +325,11 @@ class HistoryTests(TestCase):
             link = re.search(r'href="([^"]+)"', row)
             self.assertIsNotNone(link, row)
             self.assertEqual(self.client.get(link[1]).status_code, 200, link[1])
-        returned = self.client.get(reverse("depo:checkout_detail", args=[back.pk]))
+        returned = self.client.get(reverse("depot:checkout_detail", args=[back.pk]))
         self.assertContains(returned, "Current equipment name")
         self.assertContains(returned, f'btn-primary" href="{self.url}"')
-        still_out = self.client.get(reverse("depo:checkout_detail", args=[out.pk]))
-        self.assertContains(still_out, f'btn-primary" href="{reverse("depo:overview")}"')
+        still_out = self.client.get(reverse("depot:checkout_detail", args=[out.pk]))
+        self.assertContains(still_out, f'btn-primary" href="{reverse("depot:overview")}"')
 
     def test_the_history_can_be_searched_and_filtered(self):
         old = self.record(completed_at=datetime(2026, 9, 1, 10, tzinfo=UTC))
@@ -369,10 +369,10 @@ class HistoryTests(TestCase):
         car = Vehicle.objects.create(name="History car")
         control = self.record()
         other = self.record(equipment=[stretcher])
-        out = DepoRecord.objects.create(
+        out = DepotRecord.objects.create(
             flow="check_out", purpose="Kurs", user=self.user, vehicle=car
         )
-        taken = DepoItem.objects.create(
+        taken = DepotItem.objects.create(
             record=out, equipment=stretcher, checked_out_at=timezone.now()
         )
         back = self.record(flow="check_in", equipment=[stretcher], returns=taken)
@@ -401,12 +401,12 @@ class HistoryTests(TestCase):
             labels(piece="stretch"), {control.reference, other.reference, "Kurs", back.reference}
         )
         page = self.client.get(self.url)
-        import ephios_depo
+        import ephios_depot
 
-        depo_css = (Path(ephios_depo.__file__).parent / "static/depo/depo.css").read_text(
+        depot_css = (Path(ephios_depot.__file__).parent / "static/depot/depot.css").read_text(
             encoding="utf-8"
         )
-        self.assertIn("#filter-form:not(:has(#id_kinds :checked)) #div_id_piece", depo_css)
+        self.assertIn("#filter-form:not(:has(#id_kinds :checked)) #div_id_piece", depot_css)
         self.assertContains(page, 'id="div_id_piece"')
         self.assertContains(page, 'name="piece" placeholder="Search for…"')
         self.assertNotContains(page, 'for="id_piece"')
@@ -418,19 +418,19 @@ class HistoryTests(TestCase):
         self.assertNotContains(page, 'for="id_date_to"')
 
     def complete(self, flow, pieces, checkouts=()):
-        run = DepoRecord.objects.start_run(self.user, flow, pieces, [c.pk for c in checkouts])
+        run = DepotRecord.objects.start_run(self.user, flow, pieces, [c.pk for c in checkouts])
         run.results = {str(piece.pk): "1" for piece in pieces}
         run.save(update_fields=["results"])
         with transaction.atomic():
             run.complete(self.user)
-        return DepoRecord.objects.get(pk=run.pk)
+        return DepotRecord.objects.get(pk=run.pk)
 
     def test_a_check_in_is_named_after_its_check_outs_on_its_row_and_page(self):
         second = Equipment.objects.create(title="Second piece", location=self.equipment.location)
         taken = [self.check_out("SAR"), self.check_out("")]
         for checkout, piece in zip(taken, (self.equipment, second), strict=True):
-            DepoItem.objects.create(record=checkout, equipment=piece, checked_out_at=timezone.now())
-        check_in = self.complete(DepoRecord.Flow.CHECK_IN, [self.equipment, second], taken)
+            DepotItem.objects.create(record=checkout, equipment=piece, checked_out_at=timezone.now())
+        check_in = self.complete(DepotRecord.Flow.CHECK_IN, [self.equipment, second], taken)
         self.assertEqual(check_in.purpose, "SAR")
         self.assertContains(self.client.get(self.url), '<h5 class="mb-0 text-break">SAR</h5>', 2)
         page = self.client.get(self.detail(check_in))
@@ -441,24 +441,24 @@ class HistoryTests(TestCase):
 
     def test_completing_a_check_in_logs_the_completion_without_a_name_change(self):
         checkout = self.check_out("SAR")
-        DepoItem.objects.create(
+        DepotItem.objects.create(
             record=checkout, equipment=self.equipment, checked_out_at=timezone.now()
         )
-        run = DepoRecord.objects.start_run(
-            self.user, DepoRecord.Flow.CHECK_IN, [self.equipment], [checkout.pk]
+        run = DepotRecord.objects.start_run(
+            self.user, DepotRecord.Flow.CHECK_IN, [self.equipment], [checkout.pk]
         )
-        DepoRecord.objects.filter(pk=run.pk).update(results={str(self.equipment.pk): "1"})
+        DepotRecord.objects.filter(pk=run.pk).update(results={str(self.equipment.pk): "1"})
         with transaction.atomic():
-            DepoRecord.objects.get(pk=run.pk).complete(self.user)
+            DepotRecord.objects.get(pk=run.pk).complete(self.user)
         completion = LogEntry.objects.filter(
-            content_type__model="deporecord", content_object_id=run.pk
+            content_type__model="depotrecord", content_object_id=run.pk
         ).first()
         self.assertIn("field-completed_at", completion.data)
         self.assertNotIn("field-purpose", completion.data)
         self.assertEqual(derived(completion), {"Returned": [[], [str(self.equipment)]]})
-        self.assertEqual(DepoRecord.objects.get(pk=run.pk).purpose, "SAR")
+        self.assertEqual(DepotRecord.objects.get(pk=run.pk).purpose, "SAR")
         returned = LogEntry.objects.get(
-            content_type__model="deporecord", content_object_id=checkout.pk, action_type="change"
+            content_type__model="depotrecord", content_object_id=checkout.pk, action_type="change"
         )
         self.assertIn("field-completed_at", returned.data)
 
@@ -466,7 +466,7 @@ class HistoryTests(TestCase):
         EquipmentContent.objects.create(
             piece=self.equipment, item="Batteries", amount=4, expiry_date=date(2027, 3, 1)
         )
-        control = self.complete(DepoRecord.Flow.CONTROL, [self.equipment])
+        control = self.complete(DepotRecord.Flow.CONTROL, [self.equipment])
         EquipmentContent.objects.update(amount=9, expiry_date=None)
         page = self.client.get(self.detail(control))
         self.assertContains(page, "Batteries × 4")

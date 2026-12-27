@@ -5,11 +5,11 @@ from django.urls import reverse
 from django.utils import timezone
 
 from ephios.core.models import UserProfile
-from ephios_depo.dynamic_preferences_registry import DepotDeviationType
-from ephios_depo.models import DepoRecord
-from ephios_depo.notifications import MaintenanceDueNotification
+from ephios_depot.dynamic_preferences_registry import DepotDeviationType
+from ephios_depot.models import DepotRecord
+from ephios_depot.notifications import MaintenanceDueNotification
 from ephios_deviations.models import Deviation
-from ephios_depo.models import Equipment, EquipmentLocation
+from ephios_depot.models import Equipment, EquipmentLocation
 from tests.conftest import scheduled, set_schedule, url_pk, weekly
 
 
@@ -37,14 +37,14 @@ class MaintenanceDebtTests(TestCase):
         return scheduled(self.piece)
 
     def start_run(self):
-        return DepoRecord.objects.start_run(self.user, DepoRecord.Flow.MAINTENANCE, [self.piece])
+        return DepotRecord.objects.start_run(self.user, DepotRecord.Flow.MAINTENANCE, [self.piece])
 
     def finish(self, run):
         response = self.client.post(
-            reverse("depo:maintenance_control_summary", args=[url_pk(run)]),
+            reverse("depot:maintenance_control_summary", args=[url_pk(run)]),
             {"order_title": "Replacement battery"},
         )
-        self.assertRedirects(response, reverse("depo:schedule"))
+        self.assertRedirects(response, reverse("depot:schedule"))
         run.refresh_from_db()
         self.assertIsNotNone(run.completed_at)
         self.piece.refresh_from_db()
@@ -80,34 +80,34 @@ class MaintenanceDebtTests(TestCase):
     def test_confirming_equipment_ok_advances_the_maintenance(self):
         run = self.start_run()
         response = self.client.post(
-            reverse("depo:maintenance_control", args=[url_pk(run)]),
+            reverse("depot:maintenance_control", args=[url_pk(run)]),
             {"ok": [self.piece.pk], "next": "complete"},
         )
-        self.assertRedirects(response, reverse("depo:schedule"))
+        self.assertRedirects(response, reverse("depot:schedule"))
         self.piece.refresh_from_db()
         self.assertTrue(self.plan.enabled)
         self.assertEqual(self.plan.next_due, self.today + timedelta(days=7))
 
     def test_an_unfiltered_maintenance_start_only_offers_and_starts_scheduled_equipment(self):
-        url = reverse("depo:maintenance_select")
+        url = reverse("depot:maintenance_select")
         page = self.client.get(url)
         self.assertEqual(page.status_code, 200)
         self.assertEqual([piece.pk for piece in page.context["equipment"]], [self.piece.pk])
         response = self.client.post(url, {"confirm": "true", "pieces": [self.piece.pk]})
         self.assertEqual(response.status_code, 302)
-        run = DepoRecord.objects.open_for(self.user, DepoRecord.Flow.MAINTENANCE).get()
+        run = DepotRecord.objects.open_for(self.user, DepotRecord.Flow.MAINTENANCE).get()
         self.assertEqual(list(run.equipment), [self.piece])
 
     def test_an_explicit_inactive_piece_is_not_started_even_on_a_scheduled_shelf(self):
-        url = reverse("depo:maintenance_select")
+        url = reverse("depot:maintenance_select")
         selection = {"piece": [self.unscheduled.pk]}
         page = self.client.post(url, selection)
         self.assertEqual(page.status_code, 200)
         self.assertNotIn(self.unscheduled, page.context["equipment"])
         self.client.post(url, {**selection, "confirm": "true", "pieces": [self.unscheduled.pk]})
         self.assertFalse(
-            DepoRecord.objects
-            .open_for(self.user, DepoRecord.Flow.MAINTENANCE)
+            DepotRecord.objects
+            .open_for(self.user, DepotRecord.Flow.MAINTENANCE)
             .filter(items__equipment=self.unscheduled)
             .exists()
         )
@@ -123,7 +123,7 @@ class MaintenanceDebtTests(TestCase):
         }
 
     def test_equipment_create_omits_the_old_date_field_and_ignores_a_stale_post(self):
-        url = reverse("depo:equipment_add")
+        url = reverse("depot:equipment_add")
         self.assertNotContains(self.client.get(url), 'name="next_due"')
         self.assertEqual(self.client.post(url, self.equipment_data("New radio")).status_code, 302)
         added = scheduled(Equipment.objects.get(title="New radio"))
@@ -131,7 +131,7 @@ class MaintenanceDebtTests(TestCase):
         self.assertFalse(added.enabled)
 
     def test_equipment_edit_omits_the_old_date_field_and_preserves_the_plan(self):
-        url = reverse("depo:equipment_edit", args=[self.piece.pk])
+        url = reverse("depot:equipment_edit", args=[self.piece.pk])
         self.assertNotContains(self.client.get(url), 'name="next_due"')
         self.assertEqual(self.client.post(url, self.equipment_data("Radio")).status_code, 302)
         self.piece.refresh_from_db()

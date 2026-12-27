@@ -34,9 +34,9 @@ from django.contrib.contenttypes.models import ContentType
 
 from ephios.core.models import Event, EventType, Shift, UserProfile
 from ephios.core.plugins import get_all_plugins
-from ephios_depo.models import (
-    DepoItem,
-    DepoRecord,
+from ephios_depot.models import (
+    DepotItem,
+    DepotRecord,
     Equipment,
     EquipmentList,
     EquipmentListItem,
@@ -44,7 +44,7 @@ from ephios_depo.models import (
     MaintenancePlan,
     WorkOrder,
 )
-from ephios_depo.signals import open_work_order
+from ephios_depot.signals import open_work_order
 
 try:
     from ephios_deviations.models import DeviationType
@@ -58,16 +58,16 @@ except ImportError:
     Booking = BookingType = DriveType = Vehicle = VehicleBooking = DriveEndView = None
 
 LOCAL_PLUGINS = (
-    "ephios_depo",
+    "ephios_depot",
     "ephios_deviations",
     "ephios_vehicles",
 )
 
 PERMISSIONS = {
-    "manage_equipment": "depo.manage_equipment",
-    "view_equipment": "depo.view_equipment",
-    "change_equipment": "depo.change_equipment",
-    "view_equipment_list": "depo.view_equipment_list",
+    "manage_equipment": "depot.manage_equipment",
+    "view_equipment": "depot.view_equipment",
+    "change_equipment": "depot.change_equipment",
+    "view_equipment_list": "depot.view_equipment_list",
     "add_vehicle_log": "vehicles.add_vehicle_log",
 }
 
@@ -84,12 +84,12 @@ MAINTENANCE = {
 DRIVING_GRANTS = (
     "vehicles.view_vehicle",
     "vehicles.add_vehicle_log",
-    "depo.view_equipment",
-    "depo.change_equipment",
-    "depo.view_equipment_list",
+    "depot.view_equipment",
+    "depot.change_equipment",
+    "depot.view_equipment_list",
     "vehicles.add_booking",
     "vehicles.view_booking",
-    "depo.manage_equipment",
+    "depot.manage_equipment",
 )
 
 
@@ -175,8 +175,8 @@ def seed_default_types():
             },
         )
         DeviationType.objects.get_or_create(title="Building")
-        preferences["internal__depo_depot_deviation_type"] = str(depot_type.pk)
-        preferences["internal__depo_vehicle_deviation_type"] = str(vehicle_type.pk)
+        preferences["internal__depot_deviation_type"] = str(depot_type.pk)
+        preferences["internal__depot_vehicle_deviation_type"] = str(vehicle_type.pk)
     cache.clear()
     return depot_type, vehicle_type
 
@@ -255,12 +255,12 @@ def scheduled(equipment):
 
 def missing(flow):
     """What a run page answers for a run that is not the user's open one: a maintenance shows its WO."""
-    return 302 if flow == DepoRecord.Flow.MAINTENANCE else 404
+    return 302 if flow == DepotRecord.Flow.MAINTENANCE else 404
 
 
 def url_pk(run):
     """The number in a run's urls; a maintenance run's pages are those of its work order."""
-    if run.flow != DepoRecord.Flow.MAINTENANCE or run.completed_at:
+    if run.flow != DepotRecord.Flow.MAINTENANCE or run.completed_at:
         return run.pk
     WorkOrder.objects.filter(equipment__in=run.equipment.all(), record=None).update(record=run)
     order = run.work_orders.first()
@@ -268,15 +268,15 @@ def url_pk(run):
 
 
 def checkouts():
-    return DepoRecord.objects.filter(flow="check_out")
+    return DepotRecord.objects.filter(flow="check_out")
 
 
 def runs():
-    return DepoRecord.objects.exclude(flow="check_out")
+    return DepotRecord.objects.exclude(flow="check_out")
 
 
 def checkouts_of(run):
-    return DepoRecord.objects.filter(items__returned_by__record=run).distinct()
+    return DepotRecord.objects.filter(items__returned_by__record=run).distinct()
 
 
 def derived(entry):
@@ -306,10 +306,10 @@ class CheckoutTestCase(TestCase):
         drive = VehicleBooking.objects.start(
             self.user, self.vehicle, drive_type=DriveType.objects.sar_drive_type()
         )
-        DepoRecord.objects.set_packed(drive, [self.bag.pk, self.stretcher.pk])
+        DepotRecord.objects.set_packed(drive, [self.bag.pk, self.stretcher.pk])
         if end:
             drive.end()
-        return DepoRecord.objects.get(drive_id=drive.pk)
+        return DepotRecord.objects.get(drive_id=drive.pk)
 
     def by_hand(self, *pieces, purpose="Kurs", drive=None, plans=()):
         chosen = (
@@ -317,17 +317,17 @@ class CheckoutTestCase(TestCase):
             if drive
             else {"purpose": "other", "other_purpose": purpose}
         )
-        self.client.post(reverse("depo:checkout_start"), chosen)
+        self.client.post(reverse("depot:checkout_start"), chosen)
         self.client.post(
-            reverse("depo:checkout_packing_list"), {"plans": [plan.pk for plan in plans]}
+            reverse("depot:checkout_packing_list"), {"plans": [plan.pk for plan in plans]}
         )
         return self.client.post(
-            reverse("depo:checkout_booking_packing"),
+            reverse("depot:checkout_booking_packing"),
             {"packed": [piece.pk for piece in pieces]},
         )
 
     def rows(self):
-        return list(self.client.get(reverse("depo:overview")).context["equipment_in_use"])
+        return list(self.client.get(reverse("depot:overview")).context["equipment_in_use"])
 
     def shelf(self):
         self.bag.refresh_from_db()
@@ -335,12 +335,12 @@ class CheckoutTestCase(TestCase):
         return self.bag.amount, self.stretcher.amount
 
     def detail(self, checkout):
-        return reverse("depo:checkout_detail", args=[checkout.pk])
+        return reverse("depot:checkout_detail", args=[checkout.pk])
 
     def check_in(self, checkout, pieces=None):
         pieces = pieces or [item.equipment for item in checkout.items.out()]
         self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {
                 "checkout": [checkout.pk],
                 "confirm": "true",
@@ -349,10 +349,10 @@ class CheckoutTestCase(TestCase):
         )
         control = runs().get(completed_at=None)
         self.client.post(
-            reverse("depo:checkin_control", args=[control.pk]),
+            reverse("depot:checkin_control", args=[control.pk]),
             {"ok": [piece.pk for piece in control.equipment.all()]},
         )
-        return self.client.post(reverse("depo:checkin_control_summary", args=[control.pk]))
+        return self.client.post(reverse("depot:checkin_control_summary", args=[control.pk]))
 
     def member(self, *permissions):
         person = UserProfile.objects.create(email="crew@example.test", display_name="Crew")
@@ -373,9 +373,9 @@ class EquipmentOrderTestCase(TestCase):
             title="Akuttsekk", location=EquipmentLocation.objects.create(name="B-13"), amount=2
         )
 
-    def depo_run(self, order_items):
-        run = DepoRecord.objects.create(user=self.user, order_items=order_items)
-        DepoItem.objects.create(record=run, equipment=self.equipment)
+    def depot_run(self, order_items):
+        run = DepotRecord.objects.create(user=self.user, order_items=order_items)
+        DepotItem.objects.create(record=run, equipment=self.equipment)
         return run
 
 
@@ -422,8 +422,8 @@ class DrivingTestCase(TestCase):
 
     def check_out(self, plan=True):
         if plan:
-            self.client.post(reverse("depo:equipmentlist_list"), {"plans": [self.plan.pk]})
-        return self.client.post(reverse("depo:booking_packing"), {"packed": [self.equipment.pk]})
+            self.client.post(reverse("depot:equipmentlist_list"), {"plans": [self.plan.pk]})
+        return self.client.post(reverse("depot:booking_packing"), {"packed": [self.equipment.pk]})
 
     def end(self, **payload):
         return self.client.post(reverse("vehicles:drive_end"), payload)
@@ -431,18 +431,18 @@ class DrivingTestCase(TestCase):
     def check_in(self, checkout):
         pieces = checkout.items.out().values_list("equipment", flat=True)
         self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {"checkout": [checkout.pk], "confirm": "true", "pieces": sorted(pieces)},
         )
-        control = DepoRecord.objects.get(flow=DepoRecord.Flow.CHECK_IN, completed_at=None)
+        control = DepotRecord.objects.get(flow=DepotRecord.Flow.CHECK_IN, completed_at=None)
         self.client.post(
-            reverse("depo:checkin_control", args=[control.pk]),
+            reverse("depot:checkin_control", args=[control.pk]),
             {"ok": [piece.pk for piece in control.equipment.all()]},
         )
-        return self.client.post(reverse("depo:checkin_control_summary", args=[control.pk]))
+        return self.client.post(reverse("depot:checkin_control_summary", args=[control.pk]))
 
     def checkout_of(self, drive):
-        return DepoRecord.objects.get(drive_id=drive.pk)
+        return DepotRecord.objects.get(drive_id=drive.pk)
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=["testserver"])

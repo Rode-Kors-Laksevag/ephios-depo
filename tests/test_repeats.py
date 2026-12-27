@@ -8,7 +8,7 @@ from django.test import SimpleTestCase
 from django.utils.formats import date_format
 from recurrence.forms import RecurrenceWidget
 
-from ephios_depo import repeats
+from ephios_depot import repeats
 
 OSLO = ZoneInfo("Europe/Oslo")
 

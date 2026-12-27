@@ -8,11 +8,11 @@ from django.test import skipUnlessDBFeature
 from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
-from ephios_depo.models import DepoItem, DepoRecord, MaintenancePlan
-from ephios_depo.views.control import ControlDeviationView, ControlSummaryView, ControlView
-from ephios_depo.views.maintenance import MaintenanceSettingsView
+from ephios_depot.models import DepotItem, DepotRecord, MaintenancePlan
+from ephios_depot.views.control import ControlDeviationView, ControlSummaryView, ControlView
+from ephios_depot.views.maintenance import MaintenanceSettingsView
 from ephios_deviations.models import Deviation, DeviationAttachment, DeviationComment, DeviationType
-from ephios_depo.models import Equipment
+from ephios_depot.models import Equipment
 from ephios_vehicles.models import Vehicle, VehicleBooking
 from tests.conftest import ConcurrencyTestCase
 from tests.conftest import MAINTENANCE, scheduled, set_schedule
@@ -24,7 +24,7 @@ class RunConcurrencyTests(ConcurrencyTestCase):
         piece = run.answered([Equipment.objects.get(pk=self.equipment.pk)])[0]
         run.results = {str(piece.pk): str(piece.expected)}
         run.save(update_fields=["results"])
-        request = self.request(user, "depo:control_summary", run.pk)
+        request = self.request(user, "depot:control_summary", run.pk)
         return ControlSummaryView.as_view()(request, pk=run.pk)
 
     def test_maintenance_settings_read_the_stock_row_after_acquiring_its_lock(self):
@@ -41,7 +41,7 @@ class RunConcurrencyTests(ConcurrencyTestCase):
             try:
                 request = self.request(
                     self.user,
-                    "depo:maintenance_settings",
+                    "depot:maintenance_settings",
                     plan.pk,
                     **MAINTENANCE,
                 )
@@ -66,9 +66,9 @@ class RunConcurrencyTests(ConcurrencyTestCase):
         drive = VehicleBooking.objects.start(
             self.user, Vehicle.objects.create(name="Returning vehicle"), purpose="Training"
         )
-        DepoRecord.objects.set_packed(drive, [self.equipment.pk])
+        DepotRecord.objects.set_packed(drive, [self.equipment.pk])
         drive.end()
-        item = DepoItem.objects.get(record__drive_id=drive.pk)
+        item = DepotItem.objects.get(record__drive_id=drive.pk)
 
         def check_in():
             try:
@@ -83,21 +83,21 @@ class RunConcurrencyTests(ConcurrencyTestCase):
         self.equipment.refresh_from_db()
         self.assertEqual(self.equipment.amount, 2)
         self.assertEqual(self.equipment.history.filter(quantity_delta=1).count(), 1)
-        self.assertFalse(DepoItem.objects.out().filter(record__drive_id=drive.pk).exists())
-        self.assertIsNotNone(DepoRecord.objects.get(drive_id=drive.pk).completed_at)
+        self.assertFalse(DepotItem.objects.out().filter(record__drive_id=drive.pk).exists())
+        self.assertIsNotNone(DepotRecord.objects.get(drive_id=drive.pk).completed_at)
 
     def test_a_technician_who_may_change_equipment_saves_settings_and_completes_a_control(self):
         technician = UserProfile.objects.create(
             email="scoped-technician@example.test", display_name="Scoped"
         )
-        assign_perm("depo.manage_equipment", technician)
-        for permission in ("depo.view_equipment", "depo.change_equipment"):
+        assign_perm("depot.manage_equipment", technician)
+        for permission in ("depot.view_equipment", "depot.change_equipment"):
             assign_perm(permission, technician)
         set_schedule(self.equipment, enabled=True)
         plan = scheduled(self.equipment)
         request = self.request(
             technician,
-            "depo:maintenance_settings",
+            "depot:maintenance_settings",
             plan.pk,
             **MAINTENANCE,
         )
@@ -105,8 +105,8 @@ class RunConcurrencyTests(ConcurrencyTestCase):
             MaintenanceSettingsView.as_view()(request, pk=plan.pk).status_code,
             302,
         )
-        run = DepoRecord.objects.create(user=technician)
-        DepoItem.objects.create(record=run, equipment=self.equipment)
+        run = DepotRecord.objects.create(user=technician)
+        DepotItem.objects.create(record=run, equipment=self.equipment)
         self.assertEqual(self.complete(technician, run).status_code, 302)
         run.refresh_from_db()
         self.equipment.refresh_from_db()
@@ -117,18 +117,18 @@ class RunConcurrencyTests(ConcurrencyTestCase):
         )
 
     def test_a_waiting_answer_cannot_overwrite_a_completed_control_snapshot(self):
-        run = DepoRecord.objects.create(user=self.user)
-        DepoItem.objects.create(record=run, equipment=self.equipment)
+        run = DepotRecord.objects.create(user=self.user)
+        DepotItem.objects.create(record=run, equipment=self.equipment)
         waiting = Event()
 
         def answer():
             def observe(execute, sql, params, many, context):
-                if "FOR UPDATE" in sql and DepoRecord._meta.db_table in sql:
+                if "FOR UPDATE" in sql and DepotRecord._meta.db_table in sql:
                     waiting.set()
                 return execute(sql, params, many, context)
 
             try:
-                request = self.request(self.user, "depo:control", run.pk, ok=[self.equipment.pk])
+                request = self.request(self.user, "depot:control", run.pk, ok=[self.equipment.pk])
                 with connection.execute_wrapper(observe):
                     return ControlView.as_view()(request, pk=run.pk)
             finally:
@@ -136,7 +136,7 @@ class RunConcurrencyTests(ConcurrencyTestCase):
 
         with ThreadPoolExecutor(max_workers=1) as executor:
             with transaction.atomic():
-                DepoRecord.objects.select_for_update().get(pk=run.pk)
+                DepotRecord.objects.select_for_update().get(pk=run.pk)
                 result = executor.submit(answer)
                 self.assertTrue(waiting.wait(timeout=10))
                 self.assertEqual(self.complete(self.user, run).status_code, 302)
@@ -149,21 +149,21 @@ class RunConcurrencyTests(ConcurrencyTestCase):
         self.assertEqual(run.results, recorded)
 
     def test_two_saves_of_one_item_create_one_pending_deviation(self):
-        run = DepoRecord.objects.create(user=self.user)
-        DepoItem.objects.create(record=run, equipment=self.equipment)
+        run = DepotRecord.objects.create(user=self.user)
+        DepotItem.objects.create(record=run, equipment=self.equipment)
         deviation_type = DeviationType.objects.create(title="Equipment")
         waiting = [Event(), Event()]
 
         def save(position):
             def observe(execute, sql, params, many, context):
-                if "FOR UPDATE" in sql and DepoRecord._meta.db_table in sql:
+                if "FOR UPDATE" in sql and DepotRecord._meta.db_table in sql:
                     waiting[position].set()
                 return execute(sql, params, many, context)
 
             try:
                 request = self.request(
                     self.user,
-                    "depo:control_deviation",
+                    "depot:control_deviation",
                     run.pk,
                     self.equipment.pk,
                     title="Broken radio",
@@ -180,7 +180,7 @@ class RunConcurrencyTests(ConcurrencyTestCase):
 
         with ThreadPoolExecutor(max_workers=2) as executor:
             with transaction.atomic():
-                DepoRecord.objects.select_for_update().get(pk=run.pk)
+                DepotRecord.objects.select_for_update().get(pk=run.pk)
                 results = [executor.submit(save, position) for position in range(2)]
                 for waiter in waiting:
                     self.assertTrue(waiter.wait(timeout=10))
@@ -194,8 +194,8 @@ class RunConcurrencyTests(ConcurrencyTestCase):
         self.assertFalse(Deviation.objects.viewable_by(self.user).filter(pk=deviation.pk).exists())
 
     def test_a_waiting_deletion_cannot_remove_a_deviation_published_by_completion(self):
-        run = DepoRecord.objects.create(user=self.user)
-        DepoItem.objects.create(record=run, equipment=self.equipment)
+        run = DepotRecord.objects.create(user=self.user)
+        DepotItem.objects.create(record=run, equipment=self.equipment)
         deviation = Deviation.objects.create(
             title="Broken radio",
             description="Cracked casing",
@@ -213,14 +213,14 @@ class RunConcurrencyTests(ConcurrencyTestCase):
 
         def delete():
             def observe(execute, sql, params, many, context):
-                if "FOR UPDATE" in sql and DepoRecord._meta.db_table in sql:
+                if "FOR UPDATE" in sql and DepotRecord._meta.db_table in sql:
                     waiting.set()
                 return execute(sql, params, many, context)
 
             try:
                 request = self.request(
                     self.user,
-                    "depo:control_deviation",
+                    "depot:control_deviation",
                     run.pk,
                     self.equipment.pk,
                     remove="1",
@@ -234,7 +234,7 @@ class RunConcurrencyTests(ConcurrencyTestCase):
 
         with ThreadPoolExecutor(max_workers=1) as executor:
             with transaction.atomic():
-                DepoRecord.objects.select_for_update().get(pk=run.pk)
+                DepotRecord.objects.select_for_update().get(pk=run.pk)
                 result = executor.submit(delete)
                 self.assertTrue(waiting.wait(timeout=10))
                 self.assertEqual(self.complete(self.user, run).status_code, 302)

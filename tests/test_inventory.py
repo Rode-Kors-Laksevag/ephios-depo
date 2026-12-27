@@ -19,8 +19,8 @@ from ephios.core.signals import (
     register_notification_types,
 )
 from ephios.modellogging.models import LogEntry
-from ephios_depo.forms import EquipmentForm
-from ephios_depo.models import (
+from ephios_depot.forms import EquipmentForm
+from ephios_depot.models import (
     Equipment,
     EquipmentContent,
     EquipmentList,
@@ -28,7 +28,7 @@ from ephios_depo.models import (
     EquipmentLocation,
     MaintenancePlan,
 )
-from ephios_depo.notifications import EquipmentRestockNotification
+from ephios_depot.notifications import EquipmentRestockNotification
 
 from .conftest import InventoryTestCase, ResourcekitsTestCase
 
@@ -72,7 +72,7 @@ class InventoryTests(InventoryTestCase):
         self.assertEqual(self.equipment.title, "Batteries")
 
     def test_amount_can_be_changed_on_the_edit_page_and_is_recorded(self):
-        url = reverse("depo:equipment_edit", args=[self.equipment.pk])
+        url = reverse("depot:equipment_edit", args=[self.equipment.pk])
         self.client.force_login(self.user)
         page = self.client.get(url)
         self.assertNotContains(page, "Bulk stock")
@@ -102,11 +102,11 @@ class InventoryTests(InventoryTestCase):
         )
         group = Group.objects.create(name="Equipment manager")
         for name in ("view_equipment", "add_equipment", "change_equipment", "delete_equipment"):
-            assign_perm(f"depo.{name}", group)
+            assign_perm(f"depot.{name}", group)
         member.groups.add(group)
         self.assertFalse(member.is_superuser or member.is_staff)
         self.client.force_login(member)
-        url = reverse("depo:equipment_edit", args=[self.equipment.pk])
+        url = reverse("depot:equipment_edit", args=[self.equipment.pk])
         response = self.client.post(
             url,
             {
@@ -127,7 +127,7 @@ class InventoryTests(InventoryTestCase):
         )
         self.client.force_login(member)
         response = self.client.post(
-            reverse("depo:equipment_edit", args=[self.equipment.pk]),
+            reverse("depot:equipment_edit", args=[self.equipment.pk]),
             {"title": "Batteries", "location": self.equipment.location_id, "amount": 1},
         )
         self.assertIn(response.status_code, (302, 403))
@@ -137,7 +137,7 @@ class InventoryTests(InventoryTestCase):
     def test_amount_below_zero_is_refused_without_saving_anything(self):
         self.client.force_login(self.user)
         response = self.client.post(
-            reverse("depo:equipment_edit", args=[self.equipment.pk]),
+            reverse("depot:equipment_edit", args=[self.equipment.pk]),
             {
                 **EMPTY_CONTENTS,
                 "title": "Renamed",
@@ -152,14 +152,14 @@ class InventoryTests(InventoryTestCase):
     def test_new_equipment_starts_with_its_amount_in_the_history(self):
         self.client.force_login(self.user)
         self.assertRegex(
-            self.client.get(reverse("depo:equipment_locations")).content.decode(),
+            self.client.get(reverse("depot:equipment_locations")).content.decode(),
             r'(?s)<a [^>]*>Back</a>\s*<input type="submit" class="btn btn-primary float-end"',
         )
-        page = self.client.get(reverse("depo:equipment_add"))
+        page = self.client.get(reverse("depot:equipment_add"))
         self.assertNotContains(page, "Bulk stock")
         self.assertNotContains(page, "Individual asset")
         self.client.post(
-            reverse("depo:equipment_add"),
+            reverse("depot:equipment_add"),
             {
                 **EMPTY_CONTENTS,
                 "title": "Vests",
@@ -175,7 +175,7 @@ class InventoryTests(InventoryTestCase):
         self.client.force_login(self.user)
         with mock.patch.object(EquipmentRestockNotification, "send") as send:
             response = self.client.post(
-                reverse("depo:equipment_add"),
+                reverse("depot:equipment_add"),
                 {
                     **EMPTY_CONTENTS,
                     "title": "Vests",
@@ -193,7 +193,7 @@ class InventoryTests(InventoryTestCase):
         self.client.force_login(self.user)
         with mock.patch.object(EquipmentRestockNotification, "send") as send:
             self.client.post(
-                reverse("depo:equipment_add"),
+                reverse("depot:equipment_add"),
                 {
                     **EMPTY_CONTENTS,
                     "title": "Vests",
@@ -210,7 +210,7 @@ class InventoryTests(InventoryTestCase):
 
     def test_subequipment_can_be_added_edited_removed_and_read_on_detail_page(self):
         self.client.force_login(self.user)
-        url = reverse("depo:equipment_edit", args=[self.equipment.pk])
+        url = reverse("depot:equipment_edit", args=[self.equipment.pk])
         data = {
             "title": self.equipment.title,
             "location": self.equipment.location_id,
@@ -226,7 +226,7 @@ class InventoryTests(InventoryTestCase):
         self.assertEqual((content.item, content.amount), ("Bandage <large>", 4))
         self.assertEqual(content.expiry_date.isoformat(), "2027-10-20")
         self.assertContains(self.client.get(url), "Bandage &lt;large&gt;")
-        detail = self.client.get(reverse("depo:equipment_detail", args=[self.equipment.pk]))
+        detail = self.client.get(reverse("depot:equipment_detail", args=[self.equipment.pk]))
         self.assertContains(detail, "Bandage &lt;large&gt; × 4")
         self.assertContains(detail, date_format(date(2027, 10, 20), "SHORT_DATE_FORMAT"))
         data.update({
@@ -246,7 +246,7 @@ class InventoryTests(InventoryTestCase):
 
     def test_subequipment_amount_can_be_saved_and_cleared_to_blank(self):
         self.client.force_login(self.user)
-        url = reverse("depo:equipment_edit", args=[self.equipment.pk])
+        url = reverse("depot:equipment_edit", args=[self.equipment.pk])
         data = {
             "title": self.equipment.title,
             "location": self.equipment.location_id,
@@ -273,14 +273,14 @@ class InventoryTests(InventoryTestCase):
         self.assertEqual(
             str(EquipmentContent.objects.get(pk=content.pk)), "Fleece pledd · 2027-10-20"
         )
-        detail = self.client.get(reverse("depo:equipment_detail", args=[self.equipment.pk]))
+        detail = self.client.get(reverse("depot:equipment_detail", args=[self.equipment.pk]))
         self.assertContains(detail, "Fleece pledd")
         self.assertNotContains(detail, "Fleece pledd ×")
 
     def test_invalid_subequipment_keeps_the_equipment_unchanged(self):
         self.client.force_login(self.user)
         response = self.client.post(
-            reverse("depo:equipment_edit", args=[self.equipment.pk]),
+            reverse("depot:equipment_edit", args=[self.equipment.pk]),
             {
                 "title": "Do not save",
                 "location": self.equipment.location_id,
@@ -299,7 +299,7 @@ class InventoryTests(InventoryTestCase):
     def test_invalid_expiry_does_not_save_parent_or_contents(self):
         self.client.force_login(self.user)
         response = self.client.post(
-            reverse("depo:equipment_edit", args=[self.equipment.pk]),
+            reverse("depot:equipment_edit", args=[self.equipment.pk]),
             {
                 "title": "Do not save",
                 "location": self.equipment.location_id,
@@ -318,7 +318,7 @@ class InventoryTests(InventoryTestCase):
 
     def test_equipment_has_no_standalone_booking_even_with_booking_permission(self):
         self.client.force_login(self.user)
-        url = reverse("depo:equipment_detail", args=[self.equipment.pk])
+        url = reverse("depot:equipment_detail", args=[self.equipment.pk])
         response = self.client.get(url)
         self.assertNotContains(response, "Book this equipment")
         self.assertNotContains(response, 'name="booking-starts_at"')
@@ -341,7 +341,7 @@ class InventoryTests(InventoryTestCase):
         asset = Equipment.objects.create(title="Handheld radio", location=self.equipment.location)
         EquipmentLocation.objects.create(name="Empty shelf")
         self.client.force_login(self.user)
-        response = self.client.get(reverse("depo:equipment_list"))
+        response = self.client.get(reverse("depot:equipment_list"))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             {equipment.pk for equipment in response.context["equipment_list"]},
@@ -349,11 +349,11 @@ class InventoryTests(InventoryTestCase):
         )
         self.assertNotContains(response, "Bulk stock")
         self.assertNotContains(response, "Individual asset")
-        detail_url = reverse("depo:equipment_detail", args=[asset.pk])
+        detail_url = reverse("depot:equipment_detail", args=[asset.pk])
         self.assertContains(response, f'href="{detail_url}"')
 
         # Documents and history are not part of the equipment edit page.
-        response = self.client.get(reverse("depo:equipment_edit", args=[asset.pk]))
+        response = self.client.get(reverse("depot:equipment_edit", args=[asset.pk]))
         self.assertNotContains(response, f'href="{detail_url}"')
         self.assertNotContains(response, "Documents and history")
 
@@ -362,7 +362,7 @@ class InventoryTests(InventoryTestCase):
         lantern = Equipment.objects.create(title="Lantern", location=other_loc, amount=2)
         EquipmentContent.objects.create(piece=lantern, item="LED bulb", amount=2)
         self.client.force_login(self.user)
-        url = reverse("depo:equipment_list")
+        url = reverse("depot:equipment_list")
         for query, expected in (
             ("Lantern", [lantern.pk]),
             ("Garage", [lantern.pk]),
@@ -430,7 +430,7 @@ class EquipmentListOrderTests(ResourcekitsTestCase):
         for shelf in ("A-10", "A-2", "A-1", "B-1"):
             location = EquipmentLocation.objects.create(name=shelf)
             Equipment.objects.create(title=f"Item {shelf}", location=location, amount=1)
-        response = self.client.get(reverse("depo:equipment_list"))
+        response = self.client.get(reverse("depot:equipment_list"))
         self.assertEqual(response.status_code, 200)
         shown = [equipment.location.name for equipment in response.context["equipment_list"]]
         self.assertEqual(shown, ["A-1", "A-2", "A-10", "B-1"])
@@ -439,7 +439,7 @@ class EquipmentListOrderTests(ResourcekitsTestCase):
         location = EquipmentLocation.objects.create(name="A-1")
         for title in ("Strøm", "Arbeidslys"):
             Equipment.objects.create(title=title, location=location, amount=1)
-        response = self.client.get(reverse("depo:equipment_list"))
+        response = self.client.get(reverse("depot:equipment_list"))
         self.assertEqual(
             [r.title for r in response.context["equipment_list"]], ["Arbeidslys", "Strøm"]
         )
@@ -447,10 +447,10 @@ class EquipmentListOrderTests(ResourcekitsTestCase):
     def test_picking_and_editing_a_shelf_place_reads_in_the_same_order(self):
         for shelf in ("A-10", "A-2", "A-1", "B-1"):
             EquipmentLocation.objects.create(name=shelf)
-        add_page = self.client.get(reverse("depo:equipment_add"))
+        add_page = self.client.get(reverse("depot:equipment_add"))
         picked = [str(label) for __, label in add_page.context["form"].fields["location"].choices]
         self.assertEqual(picked[1:], ["A-1", "A-2", "A-10", "B-1"])
-        locations = self.client.get(reverse("depo:equipment_locations"))
+        locations = self.client.get(reverse("depot:equipment_locations"))
         self.assertEqual(
             [place.name for place in locations.context["form"].get_queryset()],
             ["A-1", "A-2", "A-10", "B-1"],
@@ -534,17 +534,17 @@ class StockSignalsTests(ResourcekitsTestCase):
                 for item in items
             ]
 
-        self.assertNotIn(reverse("depo:equipment_list"), urls())
-        self.assertNotIn(reverse("depo:equipmentlist_list"), urls())
+        self.assertNotIn(reverse("depot:equipment_list"), urls())
+        self.assertNotIn(reverse("depot:equipmentlist_list"), urls())
 
-        assign_perm("depo.view_equipment", user)
+        assign_perm("depot.view_equipment", user)
         request.user = UserProfile.objects.get(pk=user.pk)
-        self.assertIn(reverse("depo:equipment_list"), urls())
-        self.assertNotIn(reverse("depo:equipmentlist_list"), urls())
+        self.assertIn(reverse("depot:equipment_list"), urls())
+        self.assertNotIn(reverse("depot:equipmentlist_list"), urls())
 
-        assign_perm("depo.view_equipment_list", user)
+        assign_perm("depot.view_equipment_list", user)
         request.user = UserProfile.objects.get(pk=user.pk)
-        self.assertIn(reverse("depo:equipmentlist_list"), urls())
+        self.assertIn(reverse("depot:equipmentlist_list"), urls())
 
         # Stock nav_link dicts never include non-stock keys such as "sort".
         resourcekit_links = [
@@ -552,7 +552,7 @@ class StockSignalsTests(ResourcekitsTestCase):
             for __, items in nav_link.send(sender=None, request=request)
             for item in items
             if str(item["url"])
-            in {reverse("depo:equipment_list"), reverse("depo:equipmentlist_list")}
+            in {reverse("depot:equipment_list"), reverse("depot:equipmentlist_list")}
         ]
         self.assertEqual(len(resourcekit_links), 2)
         for item in resourcekit_links:
@@ -572,37 +572,37 @@ class StockSignalsTests(ResourcekitsTestCase):
         plan = EquipmentList.objects.create(name="Rescue kit", kind=EquipmentList.PACKING)
         EquipmentListItem.objects.create(equipment_list=plan, equipment=piece)
 
-        equip_delete_url = reverse("depo:equipment_delete", args=[piece.pk])
+        equip_delete_url = reverse("depot:equipment_delete", args=[piece.pk])
         equip_page = self.client.get(equip_delete_url)
         self.assertContains(equip_page, "Delete equipment")
         self.assertContains(equip_page, str(piece))
-        self.assertContains(equip_page, f'href="{reverse("depo:equipment_list")}"')
+        self.assertContains(equip_page, f'href="{reverse("depot:equipment_list")}"')
         # Protected delete renders the error directly on the confirm page.
         protected_resp = self.client.post(equip_delete_url)
         self.assertEqual(protected_resp.status_code, 200)
         self.assertContains(protected_resp, "cannot be deleted")
 
-        plan_page = self.client.get(reverse("depo:equipmentlist_delete", args=[plan.pk]))
+        plan_page = self.client.get(reverse("depot:equipmentlist_delete", args=[plan.pk]))
         self.assertContains(plan_page, "Delete packing list")
         self.assertContains(plan_page, plan.name)
         self.assertContains(
-            plan_page, f'href="{reverse("depo:equipmentlist_detail", args=[plan.pk])}"'
+            plan_page, f'href="{reverse("depot:equipmentlist_detail", args=[plan.pk])}"'
         )
 
         loc_page = self.client.get(
-            reverse("depo:equipment_location_delete", args=[empty_location.pk])
+            reverse("depot:equipment_location_delete", args=[empty_location.pk])
         )
         self.assertContains(loc_page, "Delete location")
         self.assertContains(loc_page, empty_location.name)
         self.assertContains(loc_page, 'type="submit"')
-        self.assertContains(loc_page, f'href="{reverse("depo:equipment_locations")}"')
+        self.assertContains(loc_page, f'href="{reverse("depot:equipment_locations")}"')
 
-        list_page = self.client.get(reverse("depo:equipmentlist_list"))
+        list_page = self.client.get(reverse("depot:equipmentlist_list"))
         self.assertEqual(list_page.status_code, 200)
         self.assertNotIn("back_url", list_page.context)
-        detail_page = self.client.get(reverse("depo:equipmentlist_detail", args=[plan.pk]))
+        detail_page = self.client.get(reverse("depot:equipmentlist_detail", args=[plan.pk]))
         self.assertEqual(
-            str(detail_page.context["back_url"]), reverse("depo:equipmentlist_list")
+            str(detail_page.context["back_url"]), reverse("depot:equipmentlist_list")
         )
 
     def test_group_permission_fields_and_notifications_registered(self):

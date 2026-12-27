@@ -6,20 +6,20 @@ from django.utils import timezone
 from guardian.shortcuts import assign_perm
 
 from ephios.core.models import UserProfile
-from ephios_depo.dynamic_preferences_registry import DepotDeviationType
-from ephios_depo.models import DepoItem, DepoRecord
+from ephios_depot.dynamic_preferences_registry import DepotDeviationType
+from ephios_depot.models import DepotItem, DepotRecord
 from ephios_deviations.forms import DeviationForm
 from ephios_deviations.models import Deviation, DeviationAttachment, DeviationType
 from ephios_deviations.notifications import NewDeviationNotification
-from ephios_depo.models import Equipment
+from ephios_depot.models import Equipment
 from tests.conftest import EquipmentOrderTestCase, missing, url_pk
 
 
 class ControlDeviationTests(EquipmentOrderTestCase):
     routes = {
-        DepoRecord.Flow.CONTROL: "depo:control",
-        DepoRecord.Flow.CHECK_IN: "depo:checkin_control",
-        DepoRecord.Flow.MAINTENANCE: "depo:maintenance_control",
+        DepotRecord.Flow.CONTROL: "depot:control",
+        DepotRecord.Flow.CHECK_IN: "depot:checkin_control",
+        DepotRecord.Flow.MAINTENANCE: "depot:maintenance_control",
     }
 
     def setUp(self):
@@ -48,12 +48,12 @@ class ControlDeviationTests(EquipmentOrderTestCase):
         DepotDeviationType.get_value().delete()
         self.assertIsNone(DepotDeviationType.get_value())
         other = DeviationType.objects.get(title="Building")
-        response = self.report(self.depo_run([]), type=other.pk)
+        response = self.report(self.depot_run([]), type=other.pk)
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Deviation.objects.get().type, other)
 
     def test_a_saved_deviation_is_a_pending_deviation_on_the_equipment(self):
-        run = self.depo_run([])
+        run = self.depot_run([])
         page = self.client.get(self.url(run))
         form = page.context["form"]
         self.assertIs(type(form), DeviationForm)
@@ -63,9 +63,9 @@ class ControlDeviationTests(EquipmentOrderTestCase):
         self.assertTrue(form.fields["equipment"].disabled)
         self.assertIn("packing_plan", form.fields)
         self.assertTemplateUsed(page, "deviations/deviation_form.html")
-        self.assertTemplateNotUsed(page, "depo/fragments/equipment_card.html")
+        self.assertTemplateNotUsed(page, "depot/fragments/equipment_card.html")
         response = self.report(run)
-        self.assertRedirects(response, reverse("depo:control", args=[run.pk]))
+        self.assertRedirects(response, reverse("depot:control", args=[run.pk]))
         deviation = Deviation.objects.get()
         self.assertEqual(deviation.subject, self.equipment)
         self.assertEqual(list(run.linked_deviations()), [deviation])
@@ -76,14 +76,14 @@ class ControlDeviationTests(EquipmentOrderTestCase):
         self.assertEqual(
             (deviation.submitter, deviation.submitter_email), (self.user, self.user.email)
         )
-        control = self.client.get(reverse("depo:control", args=[run.pk]))
+        control = self.client.get(reverse("depot:control", args=[run.pk]))
         self.assertContains(
             control,
             'class="btn btn-primary text-nowrap flex-fill flex-lg-grow-0"><span class="fas fa-exclamation-circle"',
         )
 
     def test_a_deviation_carries_the_files_the_form_attached(self):
-        run = self.depo_run([])
+        run = self.depot_run([])
         response = self.report(
             run, **{"attachments-upload": SimpleUploadedFile("strap.txt", b"photo")}
         )
@@ -92,7 +92,7 @@ class ControlDeviationTests(EquipmentOrderTestCase):
         self.assertEqual(attachment.filename, "strap.txt")
 
     def test_the_report_stays_on_the_preselected_equipment(self):
-        run = self.depo_run([])
+        run = self.depot_run([])
         outside = Equipment.objects.create(title="Outside", location=self.equipment.location)
         response = self.client.post(
             self.url(run),
@@ -110,7 +110,7 @@ class ControlDeviationTests(EquipmentOrderTestCase):
     def test_each_flow_keeps_deviations_private_until_completion_and_publishes_once(self):
         for flow, route in self.routes.items():
             with self.subTest(flow=flow):
-                run = DepoRecord.objects.start_run(self.user, flow, [self.equipment])
+                run = DepotRecord.objects.start_run(self.user, flow, [self.equipment])
                 self.assertEqual(self.client.get(self.url(run)).status_code, 200)
                 self.assertFalse(run.linked_deviations().exists())
                 with mock.patch.object(NewDeviationNotification, "send") as notify:
@@ -148,7 +148,7 @@ class ControlDeviationTests(EquipmentOrderTestCase):
     def test_saving_again_updates_the_draft_and_preserves_its_attachments(self):
         for flow in self.routes:
             with self.subTest(flow=flow):
-                run = DepoRecord.objects.start_run(self.user, flow, [self.equipment])
+                run = DepotRecord.objects.start_run(self.user, flow, [self.equipment])
                 self.report(run, **{"attachments-upload": SimpleUploadedFile("strap.txt", b"photo")})
                 draft = run.linked_deviations().get()
                 attachment = draft.comments.get().attachments.get()
@@ -163,7 +163,7 @@ class ControlDeviationTests(EquipmentOrderTestCase):
                 self.assertEqual(draft.comments.get().attachments.get(), attachment)
 
     def test_saving_a_draft_preserves_an_existing_published_report_and_its_management(self):
-        run = self.depo_run([])
+        run = self.depot_run([])
         published = Deviation.objects.create(
             title="Existing report",
             description="Already investigated",
@@ -188,7 +188,7 @@ class ControlDeviationTests(EquipmentOrderTestCase):
         other = Equipment.objects.create(title="Radio", location=self.equipment.location)
         for flow, route in self.routes.items():
             with self.subTest(flow=flow):
-                run = DepoRecord.objects.start_run(self.user, flow, [self.equipment, other])
+                run = DepotRecord.objects.start_run(self.user, flow, [self.equipment, other])
                 self.report(run, **{"attachments-upload": SimpleUploadedFile("strap.txt", b"photo")})
                 draft = run.linked_deviations().get()
                 attachment = draft.comments.get().attachments.get()
@@ -221,14 +221,14 @@ class ControlDeviationTests(EquipmentOrderTestCase):
     def test_a_technician_without_deviation_management_rights_can_delete_their_draft(self):
         member = UserProfile.objects.create(email="checker@example.test", display_name="Checker")
         for permission in (
-            "depo.manage_equipment",
-            "depo.view_equipment",
+            "depot.manage_equipment",
+            "depot.view_equipment",
         ):
             assign_perm(permission, member)
         self.client.force_login(member)
         for flow in self.routes:
             with self.subTest(flow=flow):
-                run = DepoRecord.objects.start_run(member, flow, [self.equipment])
+                run = DepotRecord.objects.start_run(member, flow, [self.equipment])
                 self.assertEqual(self.report(run).status_code, 302)
                 self.assertEqual(self.client.get(f"{self.url(run)}?remove=1").status_code, 200)
                 self.assertEqual(self.client.post(self.url(run), {"remove": "1"}).status_code, 302)
@@ -236,26 +236,26 @@ class ControlDeviationTests(EquipmentOrderTestCase):
 
     def test_whoever_may_check_in_can_remove_their_checkin_draft(self):
         member = UserProfile.objects.create(email="owner@example.test", display_name="Owner")
-        for permission in ("depo.manage_equipment", "depo.view_equipment"):
+        for permission in ("depot.manage_equipment", "depot.view_equipment"):
             assign_perm(permission, member)
-        checkout = DepoRecord.objects.create(user=member, flow=DepoRecord.Flow.CHECK_OUT)
-        DepoItem.objects.create(record=checkout, equipment=self.equipment)
-        run = DepoRecord.objects.start_run(
-            member, DepoRecord.Flow.CHECK_IN, [self.equipment], [checkout.pk]
+        checkout = DepotRecord.objects.create(user=member, flow=DepotRecord.Flow.CHECK_OUT)
+        DepotItem.objects.create(record=checkout, equipment=self.equipment)
+        run = DepotRecord.objects.start_run(
+            member, DepotRecord.Flow.CHECK_IN, [self.equipment], [checkout.pk]
         )
         self.client.force_login(member)
         self.assertEqual(self.report(run).status_code, 302)
         self.assertEqual(self.client.get(f"{self.url(run)}?remove=1").status_code, 200)
         self.assertEqual(self.client.post(self.url(run), {"remove": "1"}).status_code, 302)
         self.assertFalse(run.linked_deviations().exists())
-        self.assertTrue(DepoRecord.objects.filter(pk=run.pk, completed_at=None).exists())
+        self.assertTrue(DepotRecord.objects.filter(pk=run.pk, completed_at=None).exists())
 
     def test_delete_refuses_another_owner_outside_equipment_and_completed_runs(self):
         other = UserProfile.objects.create(email="other@example.test", is_superuser=True)
         outside = Equipment.objects.create(title="Outside", location=self.equipment.location)
         for flow in self.routes:
             with self.subTest(flow=flow):
-                run = DepoRecord.objects.start_run(self.user, flow, [self.equipment])
+                run = DepotRecord.objects.start_run(self.user, flow, [self.equipment])
                 self.report(run)
                 draft = run.linked_deviations().get()
                 self.client.force_login(other)
@@ -284,14 +284,14 @@ class ControlDeviationTests(EquipmentOrderTestCase):
         other = UserProfile.objects.create(email="other@example.test", is_superuser=True)
         for flow, route in self.routes.items():
             with self.subTest(flow=flow):
-                run = DepoRecord.objects.start_run(self.user, flow, [self.equipment])
+                run = DepotRecord.objects.start_run(self.user, flow, [self.equipment])
                 self.report(run, **{"attachments-upload": SimpleUploadedFile("strap.txt", b"photo")})
                 attachment = run.linked_deviations().get().comments.get().attachments.get()
                 page = reverse(route, args=[url_pk(run)])
                 order = reverse(f"{route}_order", args=[url_pk(run), self.equipment.pk])
                 self.client.post(order, {"reason": "New"})
                 back = reverse(
-                    "depo:schedule" if flow == DepoRecord.Flow.MAINTENANCE else "depo:overview"
+                    "depot:schedule" if flow == DepotRecord.Flow.MAINTENANCE else "depot:overview"
                 )
                 self.assertContains(self.client.get(page), f'href="?next={back}">Back</a>')
                 for step in (page, order, self.url(run)):
@@ -326,64 +326,64 @@ class ControlDeviationTests(EquipmentOrderTestCase):
                 confirmation = self.client.get(f"{page}?next=/events/")
                 question = (
                     "Are you sure you want to exit the check in?"
-                    if flow == DepoRecord.Flow.CHECK_IN
+                    if flow == DepotRecord.Flow.CHECK_IN
                     else "Are you sure you want to exit this control?"
                 )
                 self.assertContains(confirmation, question)
                 self.assertContains(confirmation, 'class="btn btn-secondary action-navigate-back"')
                 self.assertNotContains(confirmation, '<div class="card mb-3">')
-                self.assertTrue(DepoRecord.objects.filter(pk=run.pk).exists())
+                self.assertTrue(DepotRecord.objects.filter(pk=run.pk).exists())
                 self.client.force_login(other)
                 self.assertEqual(
                     self.client.post(f"{page}?next=/events/", {"remove": "1"}).status_code,
                     missing(flow),
                 )
                 self.client.force_login(self.user)
-                self.assertTrue(DepoRecord.objects.filter(pk=run.pk).exists())
+                self.assertTrue(DepotRecord.objects.filter(pk=run.pk).exists())
                 self.assertRedirects(
                     self.client.post(f"{page}?next=/events/", {"remove": "1"}),
                     "/events/",
                     fetch_redirect_response=False,
                 )
-                self.assertFalse(DepoRecord.objects.filter(pk=run.pk).exists())
+                self.assertFalse(DepotRecord.objects.filter(pk=run.pk).exists())
                 self.assertFalse(Deviation.objects.exists())
                 self.assertFalse(DeviationAttachment.objects.filter(pk=attachment.pk).exists())
 
     def test_leaving_a_control_never_redirects_off_the_site(self):
-        run = DepoRecord.objects.start_run(self.user, DepoRecord.Flow.CONTROL, [self.equipment])
-        page = reverse("depo:control", args=[url_pk(run)])
+        run = DepotRecord.objects.start_run(self.user, DepotRecord.Flow.CONTROL, [self.equipment])
+        page = reverse("depot:control", args=[url_pk(run)])
         response = self.client.post(f"{page}?next=overview", {"remove": "1"})
         self.assertEqual((response.status_code, response["Location"]), (302, "overview"))
-        run = DepoRecord.objects.start_run(self.user, DepoRecord.Flow.CONTROL, [self.equipment])
-        page = reverse("depo:control", args=[url_pk(run)])
+        run = DepotRecord.objects.start_run(self.user, DepotRecord.Flow.CONTROL, [self.equipment])
+        page = reverse("depot:control", args=[url_pk(run)])
         self.assertRedirects(
             self.client.post(f"{page}?next=https://example.com/", {"remove": "1"}),
-            reverse("depo:overview"),
+            reverse("depot:overview"),
         )
-        self.assertFalse(DepoRecord.objects.filter(pk=run.pk).exists())
+        self.assertFalse(DepotRecord.objects.filter(pk=run.pk).exists())
 
     def test_deleting_a_check_in_leaves_its_equipment_checked_out(self):
-        checkout = DepoRecord.objects.create(user=self.user, flow=DepoRecord.Flow.CHECK_OUT)
-        taken = DepoItem.objects.create(record=checkout, equipment=self.equipment)
-        run = DepoRecord.objects.start_run(
-            self.user, DepoRecord.Flow.CHECK_IN, [self.equipment], [checkout.pk]
+        checkout = DepotRecord.objects.create(user=self.user, flow=DepotRecord.Flow.CHECK_OUT)
+        taken = DepotItem.objects.create(record=checkout, equipment=self.equipment)
+        run = DepotRecord.objects.start_run(
+            self.user, DepotRecord.Flow.CHECK_IN, [self.equipment], [checkout.pk]
         )
         self.report(run)
-        self.client.post(reverse("depo:checkin_control", args=[url_pk(run)]), {"remove": "1"})
-        self.assertFalse(DepoRecord.objects.filter(pk=run.pk).exists())
-        self.assertEqual(list(DepoItem.objects.out()), [taken])
-        self.assertIsNone(DepoRecord.objects.get(pk=checkout.pk).completed_at)
+        self.client.post(reverse("depot:checkin_control", args=[url_pk(run)]), {"remove": "1"})
+        self.assertFalse(DepotRecord.objects.filter(pk=run.pk).exists())
+        self.assertEqual(list(DepotItem.objects.out()), [taken])
+        self.assertIsNone(DepotRecord.objects.get(pk=checkout.pk).completed_at)
 
     def test_a_completed_run_cannot_be_deleted(self):
-        run = self.depo_run([])
+        run = self.depot_run([])
         run.completed_at = timezone.now()
         run.save(update_fields=["completed_at"])
-        page = reverse("depo:control", args=[url_pk(run)])
+        page = reverse("depot:control", args=[url_pk(run)])
         self.assertEqual(self.client.post(page, {"remove": "1"}).status_code, 404)
-        self.assertTrue(DepoRecord.objects.filter(pk=run.pk).exists())
+        self.assertTrue(DepotRecord.objects.filter(pk=run.pk).exists())
 
     def test_leaving_and_resuming_preserves_drafts_files_and_published_deviations(self):
-        run = self.depo_run([])
+        run = self.depot_run([])
         self.report(run, **{"attachments-upload": SimpleUploadedFile("strap.txt", b"photo")})
         draft = run.linked_deviations().get()
         attachment = draft.comments.get().attachments.get()
@@ -394,31 +394,31 @@ class ControlDeviationTests(EquipmentOrderTestCase):
             submitter_email=self.user.email,
         )
         run.link_deviation(published, equipment=self.equipment)
-        self.assertEqual(self.client.get(reverse("depo:overview")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("depot:overview")).status_code, 200)
         self.assertRedirects(
-            self.client.get(reverse("depo:control_start")),
-            reverse("depo:control", args=[url_pk(run)]),
+            self.client.get(reverse("depot:control_start")),
+            reverse("depot:control", args=[url_pk(run)]),
         )
         draft.refresh_from_db()
         self.assertEqual(draft.status, Deviation.Statuses.DRAFT)
         self.assertIn(draft, list(run.linked_deviations()))
         self.assertTrue(DeviationAttachment.objects.filter(pk=attachment.pk).exists())
         self.assertTrue(attachment.file.storage.exists(attachment.file.name))
-        self.assertTrue(DepoRecord.objects.filter(pk=run.pk, completed_at=None).exists())
+        self.assertTrue(DepotRecord.objects.filter(pk=run.pk, completed_at=None).exists())
         published.refresh_from_db()
         self.assertIn(published, list(run.linked_deviations()))
 
     def test_a_report_on_a_completed_control_is_refused(self):
-        previous = self.depo_run([])
+        previous = self.depot_run([])
         previous.completed_at = timezone.now()
         previous.save(update_fields=["completed_at"])
-        current = self.depo_run([])
+        current = self.depot_run([])
         self.assertEqual(self.report(previous).status_code, 404)
         self.assertFalse(Deviation.objects.exists())
         self.assertFalse(current.linked_deviations().exists())
 
     def test_a_report_cannot_name_visible_equipment_outside_the_run(self):
-        run = self.depo_run([])
+        run = self.depot_run([])
         other = Equipment.objects.create(title="Other bag", location=self.equipment.location)
         run.items.update(equipment=other)
         self.assertEqual(self.report(run).status_code, 404)
@@ -426,12 +426,12 @@ class ControlDeviationTests(EquipmentOrderTestCase):
 
     def test_every_technician_may_report(self):
         member = UserProfile.objects.create(email="checker@example.test", display_name="Checker")
-        assign_perm("depo.manage_equipment", member)
-        assign_perm("depo.view_equipment", member)
-        run = DepoRecord.objects.create(user=member)
-        DepoItem.objects.create(record=run, equipment=self.equipment)
+        assign_perm("depot.manage_equipment", member)
+        assign_perm("depot.view_equipment", member)
+        run = DepotRecord.objects.create(user=member)
+        DepotItem.objects.create(record=run, equipment=self.equipment)
         self.client.force_login(member)
         self.assertContains(
-            self.client.get(reverse("depo:control", args=[run.pk])), "Report deviation"
+            self.client.get(reverse("depot:control", args=[run.pk])), "Report deviation"
         )
         self.assertEqual(self.report(run).status_code, 302)

@@ -4,9 +4,9 @@ from datetime import date
 from django.urls import reverse
 from django.utils.formats import date_format
 
-from ephios_depo.models import DepoRecord
-from ephios_depo.templatetags.depo_extras import checkout_tooltip
-from ephios_depo.models import (
+from ephios_depot.models import DepotRecord
+from ephios_depot.templatetags.depot_extras import checkout_tooltip
+from ephios_depot.models import (
     Equipment,
     EquipmentContent,
     EquipmentList,
@@ -29,8 +29,8 @@ class EquipmentInUseTests(CheckoutTestCase):
         running = self.drive_out(end=False)
         self.by_hand(self.bag, purpose="Kurs")
         by_hand = checkouts().get(drive_id=None)
-        ended = DepoRecord.objects.create(flow="check_out", purpose="Aksjon", user=self.user)
-        page = self.client.get(reverse("depo:overview"))
+        ended = DepotRecord.objects.create(flow="check_out", purpose="Aksjon", user=self.user)
+        page = self.client.get(reverse("depot:overview"))
         listed = page.content.decode().split("<main")[1]
         self.assertTrue(
             listed.index("Depot Control</h1>")
@@ -60,7 +60,7 @@ class EquipmentInUseTests(CheckoutTestCase):
     def test_the_checkout_page_lists_its_equipment_without_redundant_actions(self):
         checkout = self.drive_out()
         page = self.client.get(self.detail(checkout))
-        self.assertTemplateUsed(page, "depo/checkout_detail.html")
+        self.assertTemplateUsed(page, "depot/checkout_detail.html")
         html = page.content.decode()
         cards = re.findall(r'<div id="piece-\d+" class="card h-100">', html)
         self.assertEqual(len(cards), 2)
@@ -68,7 +68,7 @@ class EquipmentInUseTests(CheckoutTestCase):
         self.assertIn("Baare", html)
         self.assertContains(page, 'class="btn btn-secondary action-navigate-back')
         content = html.split("<main")[1].split("</main>")[0]
-        self.assertNotIn(f'action="{reverse("depo:checkin")}"', html)
+        self.assertNotIn(f'action="{reverse("depot:checkin")}"', html)
         self.assertNotIn("Check in", content)
         self.assertNotIn("Add equipment", content)
 
@@ -82,12 +82,12 @@ class EquipmentInUseTests(CheckoutTestCase):
 
     def test_check_in_on_the_board_only_picks_the_row_and_start_control_starts_the_check_in(self):
         checkout = self.drive_out()
-        board = self.client.get(reverse("depo:overview")).content.decode()
+        board = self.client.get(reverse("depot:overview")).content.decode()
         self.assertIn(
-            f'<form id="check-in" method="post" action="{reverse("depo:checkin")}"><input type="hidden" name="csrfmiddlewaretoken"',
+            f'<form id="check-in" method="post" action="{reverse("depot:checkin")}"><input type="hidden" name="csrfmiddlewaretoken"',
             board,
         )
-        start = self.client.post(reverse("depo:checkin"), {"checkout": checkout.pk})
+        start = self.client.post(reverse("depot:checkin"), {"checkout": checkout.pk})
         self.assertContains(start, f'<input type="hidden" name="checkout" value="{checkout.pk}">')
         self.assertEqual(start.context["form"].initial, {})
         self.assertEqual(start.context["equipment"], [self.bag, self.stretcher])
@@ -104,11 +104,11 @@ class EquipmentInUseTests(CheckoutTestCase):
     def test_an_ordinary_control_does_not_replace_maintenance_permission(self):
         crew = self.member()
         self.client.force_login(crew)
-        self.assertEqual(self.client.get(reverse("depo:index")).status_code, 403)
-        control = DepoRecord.objects.create(user=crew)
-        self.assertEqual(self.client.get(reverse("depo:index")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("depot:index")).status_code, 403)
+        control = DepotRecord.objects.create(user=crew)
+        self.assertEqual(self.client.get(reverse("depot:index")).status_code, 403)
         self.assertEqual(
-            self.client.get(reverse("depo:control", args=[control.pk])).status_code, 403
+            self.client.get(reverse("depot:control", args=[control.pk])).status_code, 403
         )
 
     def packing_plan(self):
@@ -143,7 +143,7 @@ class EquipmentInUseTests(CheckoutTestCase):
             self.user, self.vehicle, drive_type=DriveType.objects.sar_drive_type()
         )
         drive.set_plans([plan.pk])
-        DepoRecord.objects.set_packed(drive, [self.bag.pk, self.stretcher.pk, self.torch.pk])
+        DepotRecord.objects.set_packed(drive, [self.bag.pk, self.stretcher.pk, self.torch.pk])
         self.assert_shows_the_plan(checkouts().get(drive_id=drive.pk))
 
     def test_a_hand_checkout_shows_the_contents_its_packing_plan_chose(self):
@@ -174,7 +174,7 @@ class EquipmentInUseTests(CheckoutTestCase):
             self.user, self.vehicle, drive_type=DriveType.objects.sar_drive_type()
         )
         drive.set_plans([plan.pk])
-        DepoRecord.objects.set_packed(drive, [self.bag.pk, self.stretcher.pk, self.torch.pk])
+        DepotRecord.objects.set_packed(drive, [self.bag.pk, self.stretcher.pk, self.torch.pk])
         plan.items.filter(equipment=self.bag).update(contents=[])
         drive.set_plans([])
         self.assert_shows_the_plan(checkouts().get(drive_id=drive.pk))
@@ -184,14 +184,14 @@ class EquipmentInUseTests(CheckoutTestCase):
         EquipmentContent.objects.filter(item="Radio").update(expiry_date=date(2027, 4, 2))
         self.by_hand(self.bag, self.stretcher, self.torch, plans=[plan])
         self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {
                 "checkout": [checkouts().get().pk],
                 "confirm": "true",
                 "pieces": [self.bag.pk, self.stretcher.pk, self.torch.pk],
             },
         )
-        page = self.client.get(reverse("depo:checkin_control", args=[runs().get().pk]))
+        page = self.client.get(reverse("depot:checkin_control", args=[runs().get().pk]))
         self.assertContains(page, "Radio × 2")
         self.assertContains(page, date_format(date(2027, 4, 2), "SHORT_DATE_FORMAT"))
         self.assertNotContains(page, "Radio × 6")
@@ -202,7 +202,7 @@ class EquipmentInUseTests(CheckoutTestCase):
         plan = self.packing_plan()
         self.by_hand(self.bag, self.stretcher, self.torch, plans=[plan])
         self.check_in(checkouts().get())
-        page = self.client.get(reverse("depo:history_detail", args=[runs().get().pk]))
+        page = self.client.get(reverse("depot:history_detail", args=[runs().get().pk]))
         self.assertContains(page, "Radio × 2")
         self.assertNotContains(page, "Radio × 6")
         self.assertNotContains(page, "Batteri")
@@ -213,7 +213,7 @@ class EquipmentInUseTests(CheckoutTestCase):
         self.by_hand(self.bag, plans=[plan])
         self.by_hand(self.bag, purpose="Øvelse")
         self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {
                 "checkout": [checkout.pk for checkout in checkouts()],
                 "confirm": "true",
@@ -221,12 +221,12 @@ class EquipmentInUseTests(CheckoutTestCase):
             },
         )
         run = runs().get()
-        page = self.client.get(reverse("depo:checkin_control", args=[run.pk]))
+        page = self.client.get(reverse("depot:checkin_control", args=[run.pk]))
         self.assertContains(page, "Radio × 6")
         self.assertNotContains(page, "Radio × 2")
-        self.client.post(reverse("depo:checkin_control", args=[run.pk]), {"ok": [self.bag.pk]})
-        self.client.post(reverse("depo:checkin_control_summary", args=[run.pk]))
-        history = self.client.get(reverse("depo:history_detail", args=[run.pk]))
+        self.client.post(reverse("depot:checkin_control", args=[run.pk]), {"ok": [self.bag.pk]})
+        self.client.post(reverse("depot:checkin_control_summary", args=[run.pk]))
+        history = self.client.get(reverse("depot:history_detail", args=[run.pk]))
         self.assertContains(history, "Radio × 6")
         self.assertNotContains(history, "Radio × 2")
 
@@ -235,12 +235,12 @@ class EquipmentInUseTests(CheckoutTestCase):
         self.by_hand(self.bag, plans=[plan])
         self.by_hand(self.bag, purpose="Øvelse", plans=[plan])
         self.client.post(
-            reverse("depo:checkin"),
+            reverse("depot:checkin"),
             {
                 "checkout": [checkout.pk for checkout in checkouts()],
                 "confirm": "true",
                 "pieces": [self.bag.pk],
             },
         )
-        page = self.client.get(reverse("depo:checkin_control", args=[runs().get().pk]))
+        page = self.client.get(reverse("depot:checkin_control", args=[runs().get().pk]))
         self.assertContains(page, "Radio × 2", 1)

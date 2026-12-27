@@ -1,0 +1,76 @@
+{% extends "depot/base.html" %}
+{% load i18n %}
+{% load ephios_crispy %}
+{% load depot_extras %}
+
+{% block title %}{% translate "Maintenance" %}{% endblock %}
+
+{% block nav %}{% include "depot/fragments/nav.html" with active="schedule" %}{% endblock %}
+
+{% block header %}
+    <div class="page-header">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <h1 class="mb-0">{% translate "Maintenance" %}</h1>
+            <button class="btn btn-outline-primary btn-sm" type="button" data-bs-toggle="collapse"
+                    data-bs-target="#filter-collapse" aria-expanded="false" aria-controls="filter-collapse">
+                {% translate "Filter" %}
+            </button>
+        </div>
+        <form method="get" id="filter-form">
+            <div id="filter-collapse" class="row collapse{% if filter_form.is_bound %} show{% endif %}">
+                <div class="col-6 col-md-4 col-lg-3">
+                    {% crispy_field filter_form.search_type show_labels=True %}
+                    {% crispy_field filter_form.query show_labels=False %}
+                </div>
+                {% crispy_field filter_form.kinds wrapper_class="col-6 col-md-4 col-lg-3 d-flex flex-column" show_labels=True %}
+                <div class="col-6 col-md-4 col-lg-3">
+                    {% crispy_field filter_form.date_from %}
+                    {% crispy_field filter_form.date_to show_labels=False %}
+                </div>
+                <div class="mb-3 gap-3 col-6 col-md-12 col-lg-3 d-flex flex-column flex-md-row flex-lg-column justify-content-end justify-content-md-start justify-content-lg-end">
+                    <button type="submit" class="btn btn-primary">
+                        <span class="fa fa-funnel"></span> {% translate "Apply" %}
+                    </button>
+                    <a class="btn btn-secondary" href="?">{% translate "Reset" %}</a>
+                </div>
+            </div>
+        </form>
+    </div>
+{% endblock %}
+
+{% block page %}
+    <form id="select" method="post" action="{% url 'depot:maintenance_select' %}">{% csrf_token %}
+        <div class="row g-1 pb-3">
+            <div class="col col-md-auto">
+                <button type="submit" class="btn btn-secondary w-100 h-100 d-flex flex-column flex-sm-row align-items-center justify-content-center gap-1"><span class="fas fa-clipboard-check" aria-hidden="true"></span><span>{% translate "Start maintenance" %}</span></button>
+            </div>
+            {% if perms.depot.change_equipment %}
+                <div class="col col-md-auto">
+                    <a class="btn btn-primary w-100 h-100 d-flex flex-column flex-sm-row align-items-center justify-content-center gap-1" href="{% url 'depot:maintenance_add' %}"><span class="fas fa-plus" aria-hidden="true"></span><span>{% translate "Add equipment" %}</span></a>
+                </div>
+            {% endif %}
+        </div>
+        <ul class="list-group mb-3">
+            {% if scheduled %}
+                <li class="list-group-item px-0"><div class="ps-2"><input type="checkbox" id="checkall" aria-label="{% translate "Select all" %}"></div></li>
+            {% endif %}
+            {% translate "Maintenance" as maintenance %}
+            {% for plan in scheduled %}
+                {% with work_order=plan.open_work_orders.0 piece=plan.subject %}
+                    {% if work_order %}
+                        {% url 'depot:work_order' work_order.pk as row_url %}
+                    {% elif not plan.equipment_id %}
+                        {% url 'vehicles:vehicle_detail' piece.pk as row_url %}
+                    {% else %}
+                        {% url 'depot:equipment_detail' piece.pk as row_url %}
+                    {% endif %}
+                    {% firstof piece.title piece.name as piece_label %}
+                    {% include "depot/fragments/row.html" with pk=plan.pk url=row_url check="plan" label=piece_label title=piece subtitle=plan.maintenance_title badge=work_order.reference state="depot/fragments/state_icon.html" base="wrench" deviation=plan.has_deviation order=plan.has_order tip=maintenance tooltip=piece.contents.all|contents_tooltip count=piece.contents.all|length pill="depot/fragments/due.html" date=plan.next_due piece=plan %}
+                {% endwith %}
+            {% empty %}
+                <div class="mb-3"><h5 class="mt-5 text-center">{% if filter_form.is_bound %}{% translate "No matching equipment." %}{% else %}{% translate "No maintenance is scheduled." %}{% endif %}</h5></div>
+            {% endfor %}
+        </ul>
+    </form>
+    {% include "depot/fragments/count.html" with count=scheduled|length %}
+{% endblock %}

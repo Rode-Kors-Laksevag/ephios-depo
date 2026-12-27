@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "ephios-depo"
+name = "ephios-depot"
 version = "0.1.0"
 description = "Standalone depot plugin for ephios: equipment inventory, storage locations, packing lists, check-out/check-in, depot control, order requests, maintenance scheduling, and work orders"
 readme = "README.md"
@@ -35,10 +35,10 @@ dev = [
 ]
 
 [project.entry-points."ephios.plugins"]
-ephios_depo = "ephios_depo.apps.PluginApp"
+ephios_depot = "ephios_depot.apps.PluginApp"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/ephios_depo"]
+packages = ["src/ephios_depot"]
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "ephios.settings"

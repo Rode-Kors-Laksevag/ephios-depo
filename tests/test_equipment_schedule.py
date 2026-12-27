@@ -7,19 +7,19 @@ from django.utils import timezone
 from ephios.core.models import Notification, UserProfile
 from ephios.core.services.notifications.types import enabled_notification_types
 from ephios.core.signals import register_group_permission_fields, register_notification_types
-from ephios_depo.notifications import MaintenanceDueNotification
-from ephios_depo.signals import notify_due_maintenance
-from ephios_depo.models import Equipment, EquipmentLocation
+from ephios_depot.notifications import MaintenanceDueNotification
+from ephios_depot.signals import notify_due_maintenance
+from ephios_depot.models import Equipment, EquipmentLocation
 from tests.conftest import LOCAL_PLUGINS, only
 from tests.conftest import scheduled, set_schedule
 
 EMPTY_CONTENTS = {"contents-TOTAL_FORMS": 0, "contents-INITIAL_FORMS": 0}
-WITHOUT_DEPO = [plugin for plugin in LOCAL_PLUGINS if plugin != "ephios_depo"]
+WITHOUT_DEPOT = [plugin for plugin in LOCAL_PLUGINS if plugin != "ephios_depot"]
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=["testserver"])
 class EquipmentScheduleTests(TestCase):
-    """What Depo Control adds to the equipment pages, and that it is gone with Depo Control off."""
+    """What Depot Control adds to the equipment pages, and that it is gone with Depot Control off."""
 
     def setUp(self):
         self.user = UserProfile.objects.create(
@@ -29,7 +29,7 @@ class EquipmentScheduleTests(TestCase):
         self.equipment = Equipment.objects.create(
             title="Batteries", amount=10, location=EquipmentLocation.objects.create(name="Store")
         )
-        self.edit = reverse("depo:equipment_edit", args=[self.equipment.pk])
+        self.edit = reverse("depot:equipment_edit", args=[self.equipment.pk])
 
     def save_form(self, next_due):
         return self.client.post(
@@ -51,10 +51,10 @@ class EquipmentScheduleTests(TestCase):
         self.assertEqual(scheduled(self.equipment).next_due, date(2026, 10, 1))
         self.assertTrue(scheduled(self.equipment).enabled)
         self.assertNotContains(
-            self.client.get(reverse("depo:equipment_add")), 'name="next_due"'
+            self.client.get(reverse("depot:equipment_add")), 'name="next_due"'
         )
         added = self.client.post(
-            reverse("depo:equipment_add"),
+            reverse("depot:equipment_add"),
             {
                 **EMPTY_CONTENTS,
                 "title": "Vests",
@@ -79,9 +79,9 @@ class EquipmentScheduleTests(TestCase):
         self.assertEqual(scheduled(self.equipment).next_due, due)
         self.assertTrue(scheduled(self.equipment).enabled)
 
-    def test_the_equipment_form_shows_no_schedule_while_depo_control_is_off(self):
+    def test_the_equipment_form_shows_no_schedule_while_depot_control_is_off(self):
         set_schedule(self.equipment, enabled=True, next_due=date(2026, 10, 1))
-        with only(*WITHOUT_DEPO):
+        with only(*WITHOUT_DEPOT):
             self.assertNotContains(self.client.get(self.edit), "next_due")
             self.assertEqual(self.save_form("2027-01-01").status_code, 302)
             types = [notification.slug for notification in enabled_notification_types()]
@@ -99,7 +99,7 @@ class EquipmentScheduleTests(TestCase):
             (
                 register_group_permission_fields,
                 {
-                    "ephios_depo.signals",
+                    "ephios_depot.signals",
                     "ephios_deviations.signals",
                     "ephios_vehicles.receivers",
                 },
@@ -107,7 +107,7 @@ class EquipmentScheduleTests(TestCase):
             (
                 register_notification_types,
                 {
-                    "ephios_depo.signals",
+                    "ephios_depot.signals",
                     "ephios_deviations.signals",
                     "ephios_vehicles.receivers",
                 },

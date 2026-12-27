@@ -3,14 +3,14 @@ from unittest import mock
 
 from reportlab.platypus import Paragraph, Table
 
-from ephios_depo.models import (
+from ephios_depot.models import (
     Equipment,
     EquipmentContent,
     EquipmentList,
     EquipmentListItem,
     EquipmentLocation,
 )
-from ephios_depo.pdf import PackingListExporter
+from ephios_depot.pdf import PackingListExporter
 
 from .conftest import ResourcekitsTestCase
 

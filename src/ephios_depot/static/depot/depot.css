@@ -1,0 +1,96 @@
+/* Depot state marks, card icon tones, and filter layout for standalone stock ephios. */
+.depot-mark-deviation,
+.depot-mark-order,
+.depot-mark-done {
+    position: relative;
+    align-self: flex-start;
+}
+.depot-mark-deviation::after,
+.depot-mark-order::after,
+.depot-mark-done::after,
+.depot-mark-cart {
+    position: absolute;
+    right: -.5em;
+    bottom: -.25em;
+    font-size: .65em;
+    --cut: var(--bs-list-group-bg, #fff);
+    text-shadow: 1px 1px var(--cut), -1px -1px var(--cut), 1px -1px var(--cut), -1px 1px var(--cut),
+        0 1.5px var(--cut), 0 -1.5px var(--cut), 1.5px 0 var(--cut), -1.5px 0 var(--cut);
+}
+.depot-mark-deviation::after {
+    content: "\f071";
+}
+.depot-mark-order::after,
+.depot-mark-cart::before {
+    content: "\f07a";
+}
+.depot-mark-done::after {
+    content: "\f00c";
+}
+.depot-mark-cart {
+    top: -.3em;
+    bottom: auto;
+}
+.depot-mark-split::before {
+    background: linear-gradient(to bottom left, var(--bs-warning) 60%, var(--depot-split-danger, var(--bs-danger)) 60%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+.card > .list-group + .border-top {
+    border-top: 0 !important;
+}
+
+#filter-form:not(:has(#id_kinds :checked)) #div_id_piece {
+    display: none;
+}
+
+.btn-check:checked + .btn-secondary {
+    --bs-btn-active-bg: var(--bs-primary);
+    --bs-btn-active-border-color: var(--bs-primary);
+    --bs-btn-active-color: var(--bs-white);
+}
+
+.mannequin-danger {
+    background: var(--bs-danger);
+    border-color: var(--bs-danger);
+    color: var(--bs-white);
+}
+
+.mannequin-success,
+.card:has(.depot-ok-check:checked) .mannequin-neutral {
+    background: var(--bs-success);
+    border-color: var(--bs-success);
+    color: var(--bs-white);
+}
+
+.mannequin-warning {
+    background: var(--bs-warning);
+    border-color: var(--bs-warning);
+    color: var(--bs-black);
+}
+
+.mannequin-split {
+    background: linear-gradient(to bottom left, var(--bs-warning) 50%, var(--bs-danger) 50%);
+    border-color: var(--bs-danger);
+    color: var(--bs-black);
+}
+
+.card:has(.depot-ok-check:checked) {
+    border-color: var(--bs-link-color);
+}
+
+.card:has(.depot-pick:checked) .mannequin {
+    background: var(--bs-primary);
+    border-color: var(--bs-primary);
+    color: var(--bs-white);
+}
+
+.card:has(.depot-pick:focus-visible) {
+    outline: 2px solid var(--bs-link-color);
+    outline-offset: 2px;
+}
+
+[data-bs-theme="dark"] .depot-mark-split::before {
+    --depot-split-danger: var(--bs-danger-text-emphasis);
+}
