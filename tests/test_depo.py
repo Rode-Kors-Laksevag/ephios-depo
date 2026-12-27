@@ -123,7 +123,7 @@ class DepoControlTests(TestCase):
         self.assertEqual(pick.context["scheduled"], [scheduled(self.equipment)])
         self.assertContains(pick, f'<option value="{settings}" selected>')
         self.assertNotContains(pick, reverse("depo:maintenance_settings", args=[other.pk]))
-        self.assertContains(page, '<button type="submit" class="btn btn-secondary m-1 ms-0">')
+        self.assertContains(page, '<button type="submit" class="btn btn-secondary ')
         start = self.client.post(reverse("depo:maintenance_select"), {"piece": self.equipment.pk})
         self.assertEqual(start.context["equipment"], [self.equipment])
         self.assertContains(

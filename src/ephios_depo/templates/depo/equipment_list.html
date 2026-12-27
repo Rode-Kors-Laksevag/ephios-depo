@@ -22,14 +22,18 @@
         </div>
     </form>
     {% if perms.depo.add_equipment or perms.depo.add_equipment_location or perms.depo.change_equipment_location or perms.depo.delete_equipment_location %}
-        <div class="mb-3">
+        <div class="row g-1 mb-3">
             {% if perms.depo.add_equipment %}
-                <a class="btn btn-primary text-nowrap" href="{% url "depo:equipment_add" %}"><span
-                    class="fa fa-plus"></span> <span>{% translate "Add equipment" %}</span></a>
+                <div class="col col-md-auto">
+                    <a class="btn btn-primary w-100 h-100 d-flex flex-column flex-sm-row align-items-center justify-content-center gap-1" href="{% url "depo:equipment_add" %}"><span
+                        class="fa fa-plus" aria-hidden="true"></span><span>{% translate "Add equipment" %}</span></a>
+                </div>
             {% endif %}
             {% if perms.depo.add_equipment_location or perms.depo.change_equipment_location or perms.depo.delete_equipment_location %}
-                <a class="btn btn-secondary text-nowrap" href="{% url "depo:equipment_locations" %}"><span
-                    class="fa fa-edit"></span> <span>{% translate "Edit locations" %}</span></a>
+                <div class="col col-md-auto">
+                    <a class="btn btn-secondary w-100 h-100 d-flex flex-column flex-sm-row align-items-center justify-content-center gap-1" href="{% url "depo:equipment_locations" %}"><span
+                        class="fa fa-edit" aria-hidden="true"></span><span>{% translate "Edit locations" %}</span></a>
+                </div>
             {% endif %}
         </div>
     {% endif %}

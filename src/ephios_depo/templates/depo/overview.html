@@ -38,11 +38,16 @@
 
 {% block page %}
     <form id="check-in" method="post" action="{% url 'depo:checkin' %}">{% csrf_token %}
-        <div class="d-flex flex-wrap pb-3">
-            <a class="btn btn-secondary m-1 ms-0" href="{% url 'depo:control_start' %}"><span class="fas fa-clipboard-check" aria-hidden="true"></span> {% translate "Start Depot Control" %}</a>
-            <div class="w-100 d-md-none"></div>
-            <a class="btn btn-secondary m-1 ms-0" href="{% url 'depo:checkout_start' %}"><span class="fas fa-dolly" aria-hidden="true"></span> {% translate "Check out equipment" %}</a>
-            <button type="submit" class="btn btn-secondary m-1 ms-0"><span class="fas fa-check" aria-hidden="true"></span> {% translate "Check in equipment" %}</button>
+        <div class="row g-1 pb-3">
+            <div class="col-12 col-md-auto">
+                <a class="btn btn-secondary w-100 h-100 d-flex align-items-center justify-content-center gap-1" href="{% url 'depo:control_start' %}"><span class="fas fa-clipboard-check" aria-hidden="true"></span><span>{% translate "Start Depot Control" %}</span></a>
+            </div>
+            <div class="col-6 col-md-auto">
+                <a class="btn btn-secondary w-100 h-100 d-flex flex-column flex-sm-row align-items-center justify-content-center gap-1" href="{% url 'depo:checkout_start' %}"><span class="fas fa-dolly" aria-hidden="true"></span><span>{% translate "Check out equipment" %}</span></a>
+            </div>
+            <div class="col-6 col-md-auto">
+                <button type="submit" class="btn btn-secondary w-100 h-100 d-flex flex-column flex-sm-row align-items-center justify-content-center gap-1"><span class="fas fa-check" aria-hidden="true"></span><span>{% translate "Check in equipment" %}</span></button>
+            </div>
         </div>
         <ul class="list-group mb-3">
             {% if equipment_in_use %}

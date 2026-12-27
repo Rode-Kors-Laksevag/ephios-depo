@@ -34,11 +34,11 @@ class EquipmentInUseTests(CheckoutTestCase):
         listed = page.content.decode().split("<main")[1]
         self.assertTrue(
             listed.index("Depot Control</h1>")
-            < listed.index(" Check out equipment</a>")
-            < listed.index(" Check in equipment</button>")
+            < listed.index("<span>Check out equipment</span></a>")
+            < listed.index("<span>Check in equipment</span></button>")
             < listed.index(f'id="piece-{running.pk}"')
         )
-        self.assertIn('<button type="submit" class="btn btn-secondary m-1 ms-0">', listed)
+        self.assertIn('<button type="submit" class="btn btn-secondary ', listed)
         self.assertNotIn("Akuttsekk", re.sub(r'title="[^"]*"', "", listed))
         for checkout, purpose in ((running, "SAR MISSION"), (by_hand, "Kurs")):
             self.assertIn(f'href="{self.detail(checkout)}"', listed)

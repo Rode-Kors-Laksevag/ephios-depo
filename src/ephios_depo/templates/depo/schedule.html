@@ -40,10 +40,14 @@
 
 {% block page %}
     <form id="select" method="post" action="{% url 'depo:maintenance_select' %}">{% csrf_token %}
-        <div class="d-flex flex-wrap pb-3">
-            <button type="submit" class="btn btn-secondary m-1 ms-0"><span class="fas fa-clipboard-check" aria-hidden="true"></span> {% translate "Start maintenance" %}</button>
+        <div class="row g-1 pb-3">
+            <div class="col col-md-auto">
+                <button type="submit" class="btn btn-secondary w-100 h-100 d-flex flex-column flex-sm-row align-items-center justify-content-center gap-1"><span class="fas fa-clipboard-check" aria-hidden="true"></span><span>{% translate "Start maintenance" %}</span></button>
+            </div>
             {% if perms.depo.change_equipment %}
-                <a class="btn btn-primary m-1 ms-0" href="{% url 'depo:maintenance_add' %}"><span class="fas fa-plus" aria-hidden="true"></span> {% translate "Add equipment" %}</a>
+                <div class="col col-md-auto">
+                    <a class="btn btn-primary w-100 h-100 d-flex flex-column flex-sm-row align-items-center justify-content-center gap-1" href="{% url 'depo:maintenance_add' %}"><span class="fas fa-plus" aria-hidden="true"></span><span>{% translate "Add equipment" %}</span></a>
+                </div>
             {% endif %}
         </div>
         <ul class="list-group mb-3">
