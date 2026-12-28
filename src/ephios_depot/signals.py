@@ -25,6 +25,7 @@ from ephios.modellogging.log import update_log
 from ephios.modellogging.recorders import InstanceActionType
 from ephios_depot.integrations import (
     get_deviation_model,
+    get_deviation_type_model,
     get_vehicle_booking_model,
     get_vehicle_model,
     vehicle_content_type,
@@ -70,7 +71,7 @@ NON_DEPOT_NAV_PAGES = {
     "booking_packing",
     "checkout_packing_list",
     "checkout_booking_packing",
-    "settings",
+    "set_deviation_category",
     *EQUIPMENT_URL_NAMES,
     *PACKING_LIST_URL_NAMES,
 }
@@ -108,19 +109,24 @@ def add_nav_link(sender, request, **kwargs):
     return links
 
 
-@receiver(settings_sections, dispatch_uid="ephios_depot.signals.settings_sections")
-def add_settings_section(sender, request, **kwargs):
-    if not (request.user.is_staff and reports_deviations()):
-        return []
-    match = getattr(request, "resolver_match", None)
-    return [
-        {
-            "label": _("Depot"),
-            "url": reverse("depot:settings"),
-            "group": SETTINGS_MANAGEMENT_SECTION_KEY,
-            "active": bool(match and match.app_name == "depot" and match.url_name == "settings"),
-        }
-    ]
+@receiver(
+    insert_html,
+    sender="deviation_settings",
+    dispatch_uid="ephios_depot.signals.deviation_settings",
+)
+def deviation_settings(sender, request, **kwargs):
+    if not (request.user.has_perm("deviations.change_deviationtype") and reports_deviations()):
+        return ""
+    DeviationType = get_deviation_type_model()
+    if DeviationType is None or not DeviationType.objects.exists():
+        return ""
+    from ephios_depot.views.deviation_settings import DepotDeviationCategoryForm
+
+    return render_to_string(
+        "depot/fragments/deviation_category_setting.html",
+        {"form": DepotDeviationCategoryForm()},
+        request=request,
+    )
 
 
 @receiver(

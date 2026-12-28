@@ -229,34 +229,71 @@ class ShortfallTests(CheckoutTestCase):
         vehicle_type.delete()
         self.assertIsNone(VehicleDeviationType.get_value())
 
-    def test_depot_settings_section_appears_only_when_deviations_enabled_and_saves_category(self):
-        self.user.is_staff = True
-        self.user.save(update_fields=["is_staff"])
-
-        def depot_sections():
-            response = self.client.get(reverse("core:settings_instance"))
-            self.assertEqual(response.status_code, 200)
-            return [
-                item
-                for __, items in settings_sections.send(None, request=response.wsgi_request)
-                for item in items
-                if item["url"].startswith("/depot/")
-            ]
-
-        self.assertEqual(len(depot_sections()), 1)
-        settings_url = reverse("depot:settings")
-        self.assertEqual(depot_sections()[0]["url"], settings_url)
-
-        building = DeviationType.objects.get(title="Building")
-        saved = self.client.post(settings_url, {"depot_deviation_type": str(building.pk)})
-        self.assertRedirects(saved, settings_url)
+    def test_depot_has_no_settings_tab_and_renders_default_category_inside_deviation_types(self):
         from ephios_depot.dynamic_preferences_registry import DepotDeviationType
 
+        self.user.is_staff = True
+        self.user.is_superuser = True
+        self.user.save(update_fields=["is_staff", "is_superuser"])
+
+        response = self.client.get(reverse("core:settings_instance"))
+        self.assertEqual(response.status_code, 200)
+        depot_sections = [
+            item
+            for __, items in settings_sections.send(None, request=response.wsgi_request)
+            for item in items
+            if item["url"].startswith("/depot/")
+        ]
+        self.assertEqual(depot_sections, [])
+
+        types_url = reverse("deviations:deviationtype_list")
+        post_url = reverse("depot:set_deviation_category")
+
+        # When categories exist, selector renders inside Deviation categories and saves via POST
+        page = self.client.get(types_url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, post_url)
+        building = DeviationType.objects.get(title="Building")
+        saved = self.client.post(post_url, {"depot_deviation_type": str(building.pk)})
+        self.assertRedirects(saved, types_url)
         self.assertEqual(DepotDeviationType.get_value(), building)
 
-        with only(*WITHOUT_DEVIATIONS):
-            self.assertEqual(depot_sections(), [])
-            self.assertEqual(self.client.get(settings_url).status_code, 404)
+        # Disabled depot does not leak its selector onto /deviations/types/
+        without_depot = [module for module in LOCAL_PLUGINS if module != "ephios_depot"]
+        with only(*without_depot):
+            self.assertNotContains(self.client.get(types_url), post_url)
+
+        # Deleting all categories hides the selector and resolves DepotDeviationType to None
+        DeviationType.objects.all().delete()
+        self.assertIsNone(DepotDeviationType.get_value())
+        self.assertNotContains(self.client.get(types_url), post_url)
+
+    def test_vehicles_default_deviation_category_renders_inside_deviation_types(self):
+        from ephios_vehicles.receivers import _get_vehicle_deviation_type
+
+        self.user.is_staff = True
+        self.user.is_superuser = True
+        self.user.save(update_fields=["is_staff", "is_superuser"])
+
+        types_url = reverse("deviations:deviationtype_list")
+        post_url = reverse("vehicles:set_deviation_category")
+
+        page = self.client.get(types_url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, post_url)
+
+        vehicle_cat = DeviationType.objects.get(title="Vehicle (car, ATV, trailers)")
+        saved = self.client.post(post_url, {"vehicle_deviation_type": str(vehicle_cat.pk)})
+        self.assertRedirects(saved, types_url)
+        self.assertEqual(_get_vehicle_deviation_type(), vehicle_cat)
+
+        without_vehicles = [module for module in LOCAL_PLUGINS if module != "ephios_vehicles"]
+        with only(*without_vehicles):
+            self.assertNotContains(self.client.get(types_url), post_url)
+
+        DeviationType.objects.all().delete()
+        self.assertIsNone(_get_vehicle_deviation_type())
+        self.assertNotContains(self.client.get(types_url), post_url)
 
     def test_equipment_and_packing_list_deviations_have_subject_urls(self):
         from ephios_depot.models import EquipmentList
