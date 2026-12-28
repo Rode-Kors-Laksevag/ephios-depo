@@ -31,6 +31,10 @@ def documents_installed():
     return django_apps.apps_ready and "documents" in django_apps.app_configs
 
 
+def has_documents():
+    return documents_installed() and is_receiver_path_enabled("ephios_documents")
+
+
 def get_vehicle_model():
     if not vehicles_installed():
         return None

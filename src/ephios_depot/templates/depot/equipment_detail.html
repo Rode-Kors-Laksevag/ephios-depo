@@ -28,6 +28,20 @@
             <div class="card-header"><h2 class="h5 mb-0">{% translate "Contents" %}</h2></div>
             {% include "depot/fragments/content_list.html" with lines=equipment.contents.all %}
         </div>
+        {% if attached_documents %}
+            <div class="card mb-3">
+                <div class="card-header"><h2 class="h5 mb-0">{% translate "Documents" %}</h2></div>
+                <ul class="list-group list-group-flush">
+                    {% for document in attached_documents %}
+                        <li class="list-group-item">
+                            <a href="{{ document.get_absolute_url }}">
+                                <span class="fas fa-file-alt me-1" aria-hidden="true"></span>{{ document.title }}
+                            </a>
+                        </li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
     {% endblock %}
     <a class="btn btn-secondary action-navigate-back mb-3 no-print" href="{% url "depot:equipment_list" %}">{% translate "Back" %}</a>
 {% endblock %}

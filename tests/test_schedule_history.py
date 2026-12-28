@@ -23,10 +23,11 @@ def unordered_statements(html):
     return root
 
 
-def entry(title, action, *statements, kind="Equipment A-1"):
-    """The text of a history entry that lists these statements, of A-1 equipment by default."""
+def entry(title, action, *statements, kind="Equipment", url=None):
+    """The text of a history entry that lists these statements."""
     items = " ".join(f"<li> {statement} </li>" for statement in statements)
-    return unordered_statements(f"{kind} {title} was {action}. <ul> {items} </ul>")
+    label = f'<a class="log-absolute-url" href="{url}">{title}</a>' if url else title
+    return unordered_statements(f"{kind} {label} was {action}. <ul> {items} </ul>")
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=["testserver"])
@@ -160,10 +161,16 @@ class ScheduleHistoryTests(TestCase):
             bag_entries[1:],
             [
                 entry(
-                    "Bag",
+                    "A-1 Bag",
                     "changed",
                     "Title: Bag → First aid bag",
+                    url=bag.get_absolute_url(),
                 ),
-                entry("Bag", "changed", "Title: First aid bag → Bag"),
+                entry(
+                    "A-1 Bag",
+                    "changed",
+                    "Title: First aid bag → Bag",
+                    url=bag.get_absolute_url(),
+                ),
             ],
         )

@@ -186,6 +186,12 @@ class ShortfallTests(CheckoutTestCase):
                 notification_type_from_slug("deviations_equipment_shortfall"),
                 EquipmentShortfallNotification,
             )
+        without_depot = [module for module in LOCAL_PLUGINS if module != "ephios_depot"]
+        with only(*without_depot):
+            self.assertNotIn(
+                "deviations_equipment_shortfall",
+                [handler.slug for handler in enabled_notification_types()],
+            )
 
     def test_a_short_checkout_reports_a_deviation_and_tells_whoever_manages_them(self):
         Equipment.objects.filter(pk=self.bag.pk).update(amount=0)
@@ -223,14 +229,132 @@ class ShortfallTests(CheckoutTestCase):
         vehicle_type.delete()
         self.assertIsNone(VehicleDeviationType.get_value())
 
-    def test_depot_registers_no_settings_section(self):
+    def test_depot_settings_section_appears_only_when_deviations_enabled_and_saves_category(self):
         self.user.is_staff = True
         self.user.save(update_fields=["is_staff"])
-        response = self.client.get(reverse("core:settings_instance"))
-        self.assertEqual(response.status_code, 200)
-        sections = [
-            item
-            for __, items in settings_sections.send(None, request=response.wsgi_request)
-            for item in items
-        ]
-        self.assertFalse(any(item["url"].startswith("/depot/") for item in sections))
+
+        def depot_sections():
+            response = self.client.get(reverse("core:settings_instance"))
+            self.assertEqual(response.status_code, 200)
+            return [
+                item
+                for __, items in settings_sections.send(None, request=response.wsgi_request)
+                for item in items
+                if item["url"].startswith("/depot/")
+            ]
+
+        self.assertEqual(len(depot_sections()), 1)
+        settings_url = reverse("depot:settings")
+        self.assertEqual(depot_sections()[0]["url"], settings_url)
+
+        building = DeviationType.objects.get(title="Building")
+        saved = self.client.post(settings_url, {"depot_deviation_type": str(building.pk)})
+        self.assertRedirects(saved, settings_url)
+        from ephios_depot.dynamic_preferences_registry import DepotDeviationType
+
+        self.assertEqual(DepotDeviationType.get_value(), building)
+
+        with only(*WITHOUT_DEVIATIONS):
+            self.assertEqual(depot_sections(), [])
+            self.assertEqual(self.client.get(settings_url).status_code, 404)
+
+    def test_equipment_and_packing_list_deviations_have_subject_urls(self):
+        from ephios_depot.models import EquipmentList
+
+        packing = EquipmentList.objects.create(name="Search kit")
+        eq_dev = Deviation.report(self.user, "Damaged bag", "Zipper broken", subject=self.bag)
+        list_dev = Deviation.report(self.user, "Outdated list", "Needs update", subject=packing)
+        self.assertEqual(eq_dev.subject_url, reverse("depot:equipment_detail", args=[self.bag.pk]))
+        self.assertEqual(
+            list_dev.subject_url, reverse("depot:equipmentlist_detail", args=[packing.pk])
+        )
+
+    def test_disabled_depot_does_not_block_deleting_a_vehicle_booking(self):
+        from ephios_vehicles.models import Vehicle, VehicleBooking
+
+        car = Vehicle.objects.create(name="Van 1", type=Vehicle.CAR)
+        drive = VehicleBooking.objects.create(vehicle=car, current_driver=self.user, purpose="Test")
+        record = DepotRecord.objects.create(
+            flow=DepotRecord.Flow.CHECK_OUT, user=self.user, drive_id=drive.pk
+        )
+        without_depot = [module for module in LOCAL_PLUGINS if module != "ephios_depot"]
+        with only(*without_depot):
+            drive.delete()
+        record.refresh_from_db()
+        self.assertIsNone(record.drive_id)
+
+    def test_vehicles_and_deviations_work_together_without_depot(self):
+        from dynamic_preferences.registries import global_preferences_registry
+        from guardian.shortcuts import assign_perm
+        from ephios_vehicles.models import Vehicle
+        from ephios_vehicles.receivers import _get_vehicle_deviation_type
+
+        assign_perm("vehicles.view_vehicle", self.user)
+        assign_perm("vehicles.change_vehicle", self.user)
+        car = Vehicle.objects.create(name="Car 77", type=Vehicle.CAR)
+        dev = Deviation.report(self.user, "Flat tire", "Rear left tire flat.", subject=car)
+
+        vehicle_cat = DeviationType.objects.get(title="Vehicle (car, ATV, trailers)")
+        prefs = global_preferences_registry.manager()
+        prefs["internal__vehicles_deviation_type"] = str(vehicle_cat.pk)
+        prefs["internal__depot_vehicle_deviation_type"] = ""
+
+        without_depot = [module for module in LOCAL_PLUGINS if module != "ephios_depot"]
+        with only(*without_depot):
+            page = self.client.get(reverse("vehicles:vehicle_detail", args=[car.pk]))
+            self.assertEqual(page.status_code, 200)
+            self.assertContains(page, "Open deviations")
+            self.assertContains(page, dev.title)
+            self.assertEqual(_get_vehicle_deviation_type(), vehicle_cat)
+
+    def test_equipment_document_attachment_ui_respects_documents_plugin_state(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+        from guardian.shortcuts import assign_perm
+        from tempfile import TemporaryDirectory
+
+        try:
+            from ephios_documents.models import Document
+        except ImportError:
+            self.skipTest("ephios-documents not installed")
+
+        assign_perm("depot.change_equipment", self.user)
+        assign_perm("documents.add_document", self.user)
+        with TemporaryDirectory() as media_dir, override_settings(MEDIA_ROOT=media_dir):
+            doc = Document.objects.upload(
+                self.user,
+                SimpleUploadedFile("manual.pdf", b"%PDF-1.4\n", content_type="application/pdf"),
+                title="Equipment manual",
+            )
+            edit_url = reverse("depot:equipment_edit", args=[self.bag.pk])
+            detail_url = reverse("depot:equipment_detail", args=[self.bag.pk])
+
+            with only(*LOCAL_PLUGINS, "ephios_documents"):
+                form_page = self.client.get(edit_url)
+                self.assertEqual(form_page.status_code, 200)
+                self.assertIn("document_form", form_page.context)
+                self.assertContains(form_page, "Attach files")
+
+                saved = self.client.post(
+                    edit_url,
+                    {
+                        "title": self.bag.title,
+                        "location": self.bag.location_id,
+                        "amount": self.bag.amount,
+                        "contents-TOTAL_FORMS": "0",
+                        "contents-INITIAL_FORMS": "0",
+                        "contents-MIN_NUM_FORMS": "0",
+                        "contents-MAX_NUM_FORMS": "1000",
+                        "documents-documents": [str(doc.pk)],
+                    },
+                )
+                self.assertRedirects(saved, reverse("depot:equipment_list"))
+                detail = self.client.get(detail_url)
+                self.assertContains(detail, "Equipment manual")
+                self.assertContains(detail, doc.get_absolute_url())
+
+            with only(*LOCAL_PLUGINS):
+                form_page = self.client.get(edit_url)
+                self.assertNotIn("document_form", form_page.context)
+                detail = self.client.get(detail_url)
+                self.assertNotContains(detail, "Equipment manual")

@@ -59,10 +59,12 @@
                 {% with work_order=plan.open_work_orders.0 piece=plan.subject %}
                     {% if work_order %}
                         {% url 'depot:work_order' work_order.pk as row_url %}
-                    {% elif not plan.equipment_id %}
-                        {% url 'vehicles:vehicle_detail' piece.pk as row_url %}
+                    {% elif piece and piece.get_absolute_url %}
+                        {% firstof piece.get_absolute_url as row_url %}
+                    {% elif plan.equipment_id %}
+                        {% url 'depot:equipment_detail' plan.equipment_id as row_url %}
                     {% else %}
-                        {% url 'depot:equipment_detail' piece.pk as row_url %}
+                        {% firstof "" as row_url %}
                     {% endif %}
                     {% firstof piece.title piece.name as piece_label %}
                     {% include "depot/fragments/row.html" with pk=plan.pk url=row_url check="plan" label=piece_label title=piece subtitle=plan.maintenance_title badge=work_order.reference state="depot/fragments/state_icon.html" base="wrench" deviation=plan.has_deviation order=plan.has_order tip=maintenance tooltip=piece.contents.all|contents_tooltip count=piece.contents.all|length pill="depot/fragments/due.html" date=plan.next_due piece=plan %}

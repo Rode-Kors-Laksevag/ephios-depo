@@ -9,6 +9,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models, transaction
 from django.forms import CharField, IntegerField
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.translation import gettext
@@ -31,6 +32,7 @@ from ephios_depot.integrations import (
     get_vehicle_booking_model,
     get_vehicle_model,
     has_deviations,
+    has_documents,
     vehicle_content_type,
     vehicle_content_type_id,
 )
@@ -43,7 +45,7 @@ CHECKOUT_SESSION_KEY = "depot_checkout"
 
 
 def _document_link_log_recorders(equipment):
-    if not documents_installed() or not hasattr(Equipment, "document_links"):
+    if not has_documents() or not hasattr(Equipment, "document_links"):
         return []
     try:
         from ephios_documents.models import DocumentLinkLogRecorder
@@ -206,6 +208,11 @@ class Equipment(models.Model):
         self.is_location = self.IS_LOCATION
         return super().save(*args, **kwargs)
 
+    def get_absolute_url(self):
+        if self.is_location:
+            return reverse("depot:equipment_locations")
+        return reverse("depot:equipment_detail", args=[self.pk])
+
     def may_change(self, user):
         return user.has_perm("depot.change_equipment")
 
@@ -262,6 +269,9 @@ class EquipmentLocation(Equipment):
 
     def __str__(self):
         return self.name
+
+    def may_change(self, user):
+        return user.has_perm("depot.change_equipment_location")
 
     class Meta:
         proxy = True
@@ -504,6 +514,13 @@ class EquipmentList(models.Model):
 
     def __str__(self):
         return self.name
+
+    def get_absolute_url(self):
+        if self.kind == self.ITEM and self.equipment_list_id:
+            return reverse("depot:equipmentlist_detail", args=[self.equipment_list_id])
+        if self.kind == self.CONTENT and self.piece_id:
+            return reverse("depot:equipment_detail", args=[self.piece_id])
+        return reverse("depot:equipmentlist_detail", args=[self.pk])
 
     def save(self, *args, **kwargs):
         if self.equipment_list_id:

@@ -9,6 +9,7 @@ from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
 from ephios.core.models import Notification
+from ephios.core.plugins import is_receiver_path_enabled
 from ephios.core.signals import (
     HTML_HEAD,
     insert_html,
@@ -16,7 +17,9 @@ from ephios.core.signals import (
     periodic_signal,
     register_group_permission_fields,
     register_notification_types,
+    settings_sections,
 )
+from ephios.core.views.settings import SETTINGS_MANAGEMENT_SECTION_KEY
 from ephios.extra.permissions import PermissionField
 from ephios.modellogging.log import update_log
 from ephios.modellogging.recorders import InstanceActionType
@@ -34,8 +37,8 @@ from ephios_depot.models import (
     WorkOrder,
     hydrate_workorder_vehicles,
     log_run,
-    open_deviations_for,
     plan_vehicle_id,
+    reports_deviations,
 )
 from ephios_depot.notifications import (
     VEHICLE_MAINTENANCE_PERMISSIONS,
@@ -67,6 +70,7 @@ NON_DEPOT_NAV_PAGES = {
     "booking_packing",
     "checkout_packing_list",
     "checkout_booking_packing",
+    "settings",
     *EQUIPMENT_URL_NAMES,
     *PACKING_LIST_URL_NAMES,
 }
@@ -102,6 +106,21 @@ def add_nav_link(sender, request, **kwargs):
             "active": in_app and match.url_name in PACKING_LIST_URL_NAMES,
         })
     return links
+
+
+@receiver(settings_sections, dispatch_uid="ephios_depot.signals.settings_sections")
+def add_settings_section(sender, request, **kwargs):
+    if not (request.user.is_staff and reports_deviations()):
+        return []
+    match = getattr(request, "resolver_match", None)
+    return [
+        {
+            "label": _("Depot"),
+            "url": reverse("depot:settings"),
+            "group": SETTINGS_MANAGEMENT_SECTION_KEY,
+            "active": bool(match and match.app_name == "depot" and match.url_name == "settings"),
+        }
+    ]
 
 
 @receiver(
@@ -261,30 +280,16 @@ def cleanup_deleted_vehicle(sender, instance, **kwargs):
 
 
 def protect_deleted_drive(sender, instance, **kwargs):
-    protected = list(DepotRecord.objects.filter(drive_id=instance.pk))
+    records = DepotRecord.objects.filter(drive_id=instance.pk)
+    if not is_receiver_path_enabled("ephios_depot"):
+        records.update(drive_id=None)
+        return
+    protected = list(records)
     if protected:
         raise ProtectedError(
             "Cannot delete drive with attached DepotRecord(s).",
             protected,
         )
-
-
-@receiver(
-    insert_html,
-    sender="vehicle_deviations",
-    dispatch_uid="ephios_depot.signals.vehicle_deviations",
-)
-def vehicle_deviations(sender, request, vehicle, **kwargs):
-    reports = open_deviations_for(request.user, vehicle=vehicle)
-    if reports is None:
-        return ""
-    from ephios_deviations.views import list_context
-
-    return render_to_string(
-        "depot/fragments/vehicle_deviations.html",
-        {"reports_deviations": True, **list_context(reports, request.user)},
-        request=request,
-    )
 
 
 @receiver(
@@ -373,6 +378,8 @@ if vehicles_installed():
 
 
 def log_deleted_run_deviation(sender, instance, **kwargs):
+    if not is_receiver_path_enabled("ephios_depot"):
+        return
     link = DepotDeviationLink.objects.filter(deviation_id=instance.pk).select_related("record").first()
     if link is not None:
         log_run(instance, link.record)

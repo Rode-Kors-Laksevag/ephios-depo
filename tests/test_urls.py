@@ -18,6 +18,7 @@ PATHS = {
     "equipmentlist_detail": ([7], "/packing-lists/7/"),
     "equipmentlist_detail_pdf": ([7], "/packing-lists/7/pdf/"),
     "landing": ([], "/depot/"),
+    "settings": ([], "/depot/settings/"),
     "index": ([], "/depot/control/"),
     "overview": ([], "/depot/control/overview/"),
     "schedule": ([], "/depot/control/maintenance/"),

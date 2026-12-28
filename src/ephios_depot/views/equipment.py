@@ -10,6 +10,7 @@ from django.views.generic import DeleteView, DetailView, ListView, UpdateView
 
 from ephios.extra.mixins import CustomPermissionRequiredMixin
 from ephios_depot.forms import EquipmentContentFormset, EquipmentForm
+from ephios_depot.integrations import has_documents
 from ephios_depot.models import Equipment, by_shelf
 
 
@@ -70,19 +71,39 @@ class EquipmentUpdateView(CustomPermissionRequiredMixin, UpdateView):
             self.request.POST if self.request.method == "POST" else None, instance=self.object
         )
 
+    @cached_property
+    def document_form(self):
+        if not has_documents():
+            return None
+        try:
+            from ephios_documents.forms import AttachedDocumentForm
+        except ImportError:
+            return None
+        return AttachedDocumentForm(
+            self.request.POST if self.request.method == "POST" else None,
+            target=self.object,
+            request=self.request,
+        )
+
     def get_context_data(self, **kwargs):
         kwargs["contents"] = self.contents_formset
+        if self.document_form is not None:
+            kwargs["document_form"] = self.document_form
         return super().get_context_data(**kwargs)
 
     def form_valid(self, form):
         contents = self.contents_formset
-        if not contents.is_valid():
+        documents = self.document_form
+        if not contents.is_valid() or (documents is not None and not documents.is_valid()):
             return self.form_invalid(form)
         try:
             with transaction.atomic():
                 self.object = form.save()
                 contents.instance = self.object
                 contents.save()
+                if documents is not None:
+                    documents.target = self.object
+                    documents.save()
         except ValidationError as error:
             form.add_error("amount", error)
             return self.form_invalid(form)
@@ -120,3 +141,17 @@ class EquipmentDetailView(CustomPermissionRequiredMixin, DetailView):
     accept_object_perms = False
     model = Equipment
     template_name = "depot/equipment_detail.html"
+
+    def get_context_data(self, **kwargs):
+        if has_documents():
+            try:
+                from ephios_documents.models import Document
+
+                kwargs["attached_documents"] = list(
+                    Document.objects.viewable_by(self.request.user)
+                    .filter(embedded=False)
+                    .attached_to(self.object)
+                )
+            except ImportError:
+                pass
+        return super().get_context_data(**kwargs)

@@ -1,3 +1,4 @@
+from dynamic_preferences.exceptions import NotFoundInRegistry
 from dynamic_preferences.registries import global_preferences_registry
 from dynamic_preferences.types import StringPreference
 
@@ -11,12 +12,25 @@ class _DeviationTypePreference(StringPreference):
     required = False
 
     @classmethod
+    def _lookup_keys(cls):
+        return (f"internal__{cls.name}",)
+
+    @classmethod
     def get_value(cls):
         DeviationType = get_deviation_type_model()
         if DeviationType is None:
             return None
-        pk = global_preferences_registry.manager().get(f"internal__{cls.name}", no_cache=True)
-        return DeviationType.objects.filter(pk=pk).first() if pk and str(pk).isdigit() else None
+        preferences = global_preferences_registry.manager()
+        for key in cls._lookup_keys():
+            try:
+                pk = preferences.get(key, no_cache=True)
+            except (KeyError, NotFoundInRegistry):
+                continue
+            if pk and str(pk).isdigit():
+                found = DeviationType.objects.filter(pk=pk).first()
+                if found is not None:
+                    return found
+        return None
 
 
 @global_preferences_registry.register
@@ -27,3 +41,8 @@ class DepotDeviationType(_DeviationTypePreference):
 @global_preferences_registry.register
 class VehicleDeviationType(_DeviationTypePreference):
     name = "depot_vehicle_deviation_type"
+
+    @classmethod
+    def _lookup_keys(cls):
+        # Prefer the setting owned by ephios-vehicles when configured, falling back to legacy depot pref.
+        return ("internal__vehicles_deviation_type", f"internal__{cls.name}")
