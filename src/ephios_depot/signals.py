@@ -115,7 +115,7 @@ def add_nav_link(sender, request, **kwargs):
     dispatch_uid="ephios_depot.signals.deviation_settings",
 )
 def deviation_settings(sender, request, **kwargs):
-    if not (request.user.has_perm("deviations.change_deviationtype") and reports_deviations()):
+    if not (request.user.has_perm("deviations.change_deviation") and reports_deviations()):
         return ""
     DeviationType = get_deviation_type_model()
     if DeviationType is None or not DeviationType.objects.exists():

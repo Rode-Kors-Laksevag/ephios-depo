@@ -230,11 +230,16 @@ class ShortfallTests(CheckoutTestCase):
         self.assertIsNone(VehicleDeviationType.get_value())
 
     def test_depot_has_no_settings_tab_and_renders_default_category_inside_deviation_types(self):
+        from guardian.shortcuts import assign_perm
+        from ephios.core.models import UserProfile
         from ephios_depot.dynamic_preferences_registry import DepotDeviationType
 
-        self.user.is_staff = True
-        self.user.is_superuser = True
-        self.user.save(update_fields=["is_staff", "is_superuser"])
+        # Non-superuser deviation manager (same perm as DeviationTypeListView) can view & save defaults
+        manager = UserProfile.objects.create(
+            email="depot-devmgr@example.test", display_name="Dev Manager", is_staff=True
+        )
+        assign_perm("deviations.change_deviation", manager)
+        self.client.force_login(manager)
 
         response = self.client.get(reverse("core:settings_instance"))
         self.assertEqual(response.status_code, 200)
@@ -269,11 +274,15 @@ class ShortfallTests(CheckoutTestCase):
         self.assertNotContains(self.client.get(types_url), post_url)
 
     def test_vehicles_default_deviation_category_renders_inside_deviation_types(self):
+        from guardian.shortcuts import assign_perm
+        from ephios.core.models import UserProfile
         from ephios_vehicles.receivers import _get_vehicle_deviation_type
 
-        self.user.is_staff = True
-        self.user.is_superuser = True
-        self.user.save(update_fields=["is_staff", "is_superuser"])
+        manager = UserProfile.objects.create(
+            email="veh-devmgr@example.test", display_name="Dev Manager", is_staff=True
+        )
+        assign_perm("deviations.change_deviation", manager)
+        self.client.force_login(manager)
 
         types_url = reverse("deviations:deviationtype_list")
         post_url = reverse("vehicles:set_deviation_category")
